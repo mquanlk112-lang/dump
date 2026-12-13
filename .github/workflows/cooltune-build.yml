@@ -1,0 +1,33 @@
+name: Build CoolTune APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [cooltune]
+    paths:
+      - 'CoolTune/**'
+      - '.github/workflows/cooltune-build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        working-directory: CoolTune
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoolTune-debug-apk
+          path: CoolTune/app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,146 @@
+package com.cooltune.app
+
+import android.app.Activity
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.View
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    private val hzValues = intArrayOf(-1, 0, 60, 90, 120)
+    private val hzLabels = arrayOf("Giữ nguyên", "Mặc định", "60 Hz", "90 Hz", "120 Hz")
+    private val radios = mutableListOf<RadioButton>()
+
+    private lateinit var status: TextView
+    private lateinit var cpuText: TextView
+    private lateinit var gpuText: TextView
+    private lateinit var cpuBar: SeekBar
+    private lateinit var gpuBar: SeekBar
+    private lateinit var autoBox: CheckBox
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun label(s: String, size: Float): TextView = TextView(this).apply {
+        text = s
+        textSize = size
+        setPadding(0, dp(10), 0, dp(4))
+    }
+
+    private fun button(s: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = s
+        setOnClickListener { onClick() }
+    }
+
+    private fun slider(onChange: (Int) -> Unit): SeekBar = SeekBar(this).apply {
+        max = 60 // progress 0..60 <-> 40%..100%
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) = onChange(p + 40)
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(24))
+        }
+
+        root.addView(label("CoolTune", 26f))
+        status = label("Đang đọc thông số…", 13f)
+        root.addView(status)
+
+        cpuText = label("", 15f)
+        root.addView(cpuText)
+        cpuBar = slider { cpuText.text = "CPU max: $it%" }
+        root.addView(cpuBar)
+
+        gpuText = label("", 15f)
+        root.addView(gpuText)
+        gpuBar = slider { gpuText.text = "GPU max: $it%" }
+        root.addView(gpuBar)
+
+        root.addView(label("Tần số quét (Hz)", 15f))
+        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        for (i in hzValues.indices) {
+            val rb = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = hzLabels[i]
+            }
+            radios.add(rb)
+            group.addView(rb)
+        }
+        root.addView(group)
+
+        autoBox = CheckBox(this).apply { text = "Tự áp lại khi khởi động máy" }
+        root.addView(autoBox)
+
+        root.addView(button("Áp dụng") { doApply(currentPlan()) })
+        root.addView(button("Preset Mát (CPU 70 · GPU 60 · 60Hz)") { preset(70, 60, 60) })
+        root.addView(button("Preset Cân bằng (CPU 85 · GPU 80 · Hz mặc định)") { preset(85, 80, 0) })
+        root.addView(button("Khôi phục mặc định") { restore() })
+        root.addView(button("Làm mới thông số") { refresh() })
+
+        setContentView(ScrollView(this).apply { addView(root) })
+
+        val prefs = getSharedPreferences("cooltune", MODE_PRIVATE)
+        showPlan(Tuner.Plan(prefs.getInt("cpu", 100), prefs.getInt("gpu", 100), prefs.getInt("hz", -1)))
+        autoBox.isChecked = prefs.getBoolean("auto", false)
+
+        refresh()
+    }
+
+    private fun showPlan(p: Tuner.Plan) {
+        cpuBar.progress = (p.cpu - 40).coerceIn(0, 60)
+        gpuBar.progress = (p.gpu - 40).coerceIn(0, 60)
+        cpuText.text = "CPU max: ${p.cpu}%"
+        gpuText.text = "GPU max: ${p.gpu}%"
+        val i = hzValues.indexOf(p.hz).let { if (it < 0) 0 else it }
+        radios[i].isChecked = true
+    }
+
+    private fun currentPlan(): Tuner.Plan {
+        val i = radios.indexOfFirst { it.isChecked }.let { if (it < 0) 0 else it }
+        return Tuner.Plan(cpuBar.progress + 40, gpuBar.progress + 40, hzValues[i])
+    }
+
+    private fun preset(cpu: Int, gpu: Int, hz: Int) {
+        showPlan(Tuner.Plan(cpu, gpu, hz))
+        doApply(currentPlan())
+    }
+
+    private fun restore() {
+        autoBox.isChecked = false
+        val p = Tuner.Plan(100, 100, 0)
+        showPlan(p)
+        doApply(p)
+    }
+
+    private fun doApply(plan: Tuner.Plan) {
+        val auto = autoBox.isChecked
+        status.text = "Đang áp dụng…"
+        Thread {
+            val r = Tuner.applyPlan(this, plan, auto)
+            runOnUiThread { status.text = r }
+        }.start()
+    }
+
+    private fun refresh() {
+        status.text = "Đang đọc thông số…"
+        Thread {
+            val s = Tuner.probe(this)
+            val t = if (s == null) Tuner.NO_ROOT else Tuner.describe(s)
+            runOnUiThread { status.text = t }
+        }.start()
+    }
+}
