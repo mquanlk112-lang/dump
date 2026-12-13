@@ -1,8 +1,9 @@
 #!/system/bin/sh
-# CoolTune probe: in thong so CPU/GPU/Hz/nhiet do. Moi dong 1 record, ngan cach bang |
+# CoolTune probe: in thong so CPU/GPU/Hz/man hinh/nhiet do. Moi dong 1 record, ngan cach bang |
 #   CPU|policy|cur|min|max|hwmax|governor|freqs|governors   (kHz)
 #   GPU|path|cur|min|max|freqs|governor                     (thuong la Hz)
 #   HZ|peak_refresh_rate|min_refresh_rate
+#   WM|ket qua wm size|ket qua wm density
 #   TEMP|nhiet do pin (thuong la don vi 0.1 do C)
 
 rd() {
@@ -37,6 +38,10 @@ done
 
 if command -v settings >/dev/null 2>&1; then
   echo "HZ|$(settings get system peak_refresh_rate 2>/dev/null)|$(settings get system min_refresh_rate 2>/dev/null)"
+fi
+
+if command -v wm >/dev/null 2>&1; then
+  echo "WM|$(wm size 2>/dev/null | tr '\n' ' ')|$(wm density 2>/dev/null | tr '\n' ' ')"
 fi
 
 t=$(rd /sys/class/power_supply/battery/temp)

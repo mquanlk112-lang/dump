@@ -14,7 +14,8 @@ class BootReceiver : BroadcastReceiver() {
         val plan = Tuner.Plan(
             prefs.getInt("cpu", 100),
             prefs.getInt("gpu", 100),
-            prefs.getInt("hz", -1)
+            prefs.getInt("hz", -1),
+            prefs.getInt("res", -1)
         )
         val app = context.applicationContext
         val pending = goAsync()
