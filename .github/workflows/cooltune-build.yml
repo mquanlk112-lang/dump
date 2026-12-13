@@ -11,6 +11,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -31,3 +33,15 @@ jobs:
         with:
           name: CoolTune-debug-apk
           path: CoolTune/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish APK to cooltune-apk branch
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub"
+          cp CoolTune/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/pub/CoolTune.apk"
+          cd "$RUNNER_TEMP/pub"
+          git init -q -b cooltune-apk
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add CoolTune.apk
+          git commit -q -m "CoolTune APK from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" cooltune-apk
