@@ -18,6 +18,8 @@ class BootReceiver : BroadcastReceiver() {
             prefs.getInt("res", -1)
         )
         val app = context.applicationContext
+        AppLog.setup(app)
+        AppLog.add("== boot: sẽ áp lại plan sau 5 giây")
         val pending = goAsync()
         Thread {
             try {

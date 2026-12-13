@@ -14,6 +14,7 @@ App Android để chạy mát máy. Tự chọn đường chạy lệnh:
 - Hạ độ phân giải 90/80/70% (`wm size` + `wm density` cùng tỉ lệ)
 - Preset Mát / Cân bằng / Khôi phục, tuỳ chọn tự áp lại khi bật máy (chỉ ăn khi có root, vì Shizuku không tự chạy sau reboot)
 - Sau khi ghi sẽ **đọc lại** để báo mục nào bị kernel khoá hoặc thermal đè
+- Có **log**: tên máy, từng lệnh đã chạy, kết quả, từng mục kiểm tra OK/SAI, và Hz thật đọc từ `dumpsys`. Nút **Copy log** để dán gửi khi cần chẩn đoán
 
 ## Dùng với Shizuku
 

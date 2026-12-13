@@ -4,6 +4,19 @@ import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 
 object ShizukuShell {
+    /** Mô tả trạng thái Shizuku để ghi log. */
+    fun state(): String = try {
+        if (!Shizuku.pingBinder()) {
+            "binder chưa có (Shizuku chưa chạy?)"
+        } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+            "binder ok, quyền đã cấp"
+        } else {
+            "binder ok, quyền chưa cấp"
+        }
+    } catch (e: Throwable) {
+        "lỗi ${e.javaClass.simpleName}: ${e.message}"
+    }
+
     /** Shizuku đang chạy và app đã được cấp quyền. */
     fun ready(): Boolean = try {
         Shizuku.pingBinder() && !Shizuku.isPreV11() &&
@@ -25,7 +38,7 @@ object ShizukuShell {
         val p = m.invoke(null, arrayOf("sh"), null, null) as Process
         RootShell.exec(p, script)
     } catch (e: Throwable) {
-        RootShell.Result(-1, "", e.message ?: "shizuku failed")
+        RootShell.Result(-1, "", "${e.javaClass.simpleName}: ${e.message}")
     }
 }
 
@@ -40,11 +53,17 @@ object Backend {
 
     fun detect(): Info? {
         val r = RootShell.run("id -u")
+        AppLog.add("su: code=${r.code} out='${r.out.take(60)}' err='${r.err.take(120)}'")
         if (r.out.trim() == "0") return Info(Kind.ROOT, 0)
+
+        AppLog.add("shizuku: " + ShizukuShell.state())
         if (ShizukuShell.ready()) {
-            val uid = ShizukuShell.run("id -u").out.trim().toIntOrNull()
+            val s = ShizukuShell.run("id -u")
+            AppLog.add("shizuku id -u: code=${s.code} out='${s.out.take(60)}' err='${s.err.take(120)}'")
+            val uid = s.out.trim().toIntOrNull()
             if (uid != null) return Info(Kind.SHIZUKU, uid)
         }
+        AppLog.add("backend: không có root, không có Shizuku dùng được")
         return null
     }
 

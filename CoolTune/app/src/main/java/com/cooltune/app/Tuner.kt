@@ -8,6 +8,9 @@ private fun String.l(): Long = trim().toLongOrNull() ?: 0L
 private fun String.list(): List<Long> =
     trim().split(Regex("\\s+")).mapNotNull { it.toLongOrNull() }
 
+private val FPS_RE = Regex("fps=([0-9]+(?:\\.[0-9]+)?)")
+private val HZ_RE = Regex("([0-9]+(?:\\.[0-9]+)?) ?Hz")
+
 object Tuner {
     const val NO_BACKEND =
         "Không có root và Shizuku chưa chạy hoặc chưa cấp quyền. " +
@@ -46,13 +49,19 @@ object Tuner {
         val peakHz: String,
         val minHz: String,
         val tempC: Double?,
-        val screen: Screen
+        val screen: Screen,
+        val real: Double?,
+        val realRaw: String
     )
 
     fun probe(ctx: Context, info: Backend.Info): Snapshot? {
+        AppLog.setup(ctx)
         val script = ctx.assets.open("probe.sh").bufferedReader().use { it.readText() }
         val r = Backend.run(info, script)
-        if (r.out.isBlank()) return null
+        if (r.out.isBlank()) {
+            AppLog.add("probe: output trống, code=${r.code} err='${r.err.take(200)}'")
+            return null
+        }
 
         val cpus = mutableListOf<Cpu>()
         val gpus = mutableListOf<Gpu>()
@@ -64,6 +73,8 @@ object Tuner {
         var physDpi = 0
         var curW = 0
         var curH = 0
+        var real: Double? = null
+        var realRaw = ""
 
         for (line in r.out.lines()) {
             val p = line.split("|")
@@ -77,6 +88,11 @@ object Tuner {
                 "HZ" -> if (p.size >= 3) {
                     peak = p[1].trim()
                     min = p[2].trim()
+                }
+                "HZREAL" -> if (p.size >= 4) {
+                    realRaw = "display[" + p[1].trim() + "] sfActive[" + p[2].trim() + "] sfRate[" + p[3].trim() + "]"
+                    val m = FPS_RE.find(p[1]) ?: FPS_RE.find(p[2]) ?: HZ_RE.find(p[2]) ?: HZ_RE.find(p[3])
+                    real = m?.groupValues?.get(1)?.toDoubleOrNull()
                 }
                 "WM" -> if (p.size >= 3) {
                     val ph = Regex("Physical size: (\\d+)x(\\d+)").find(p[1])
@@ -100,7 +116,13 @@ object Tuner {
                 }
             }
         }
-        return Snapshot(cpus, gpus, peak, min, temp, Screen(physW, physH, physDpi, curW, curH))
+
+        AppLog.add(
+            "probe: cpu=${cpus.size} gpu=${gpus.size} hz peak=$peak min=$min " +
+                "man=${curW}x$curH real=$real"
+        )
+        if (realRaw.isNotEmpty()) AppLog.add("probe raw Hz thật: " + realRaw.take(500))
+        return Snapshot(cpus, gpus, peak, min, temp, Screen(physW, physH, physDpi, curW, curH), real, realRaw)
     }
 
     private fun pick(freqs: List<Long>, target: Long): Long {
@@ -127,7 +149,9 @@ object Tuner {
             val name = if ("kgsl" in g.path) "GPU Adreno" else "GPU " + g.path.substringAfterLast('/')
             sb.append("$name: ${gpuMhz(g.cur)}/${gpuMhz(g.max)} MHz · ${g.gov}\n")
         }
-        sb.append("Hz: peak=${s.peakHz} min=${s.minHz} (null = mặc định)\n")
+        sb.append("Hz cài đặt: peak=${s.peakHz} min=${s.minHz} (null = mặc định)\n")
+        val realText = if (s.real != null) "${s.real}" else "không đọc được (xem log)"
+        sb.append("Hz thật (đọc từ dumpsys, ước đoán): $realText\n")
         val sc = s.screen
         if (sc.physW > 0) {
             sb.append("Màn: ${sc.curW}x${sc.curH} (gốc ${sc.physW}x${sc.physH}, ${sc.physDpi} dpi)\n")
@@ -139,6 +163,8 @@ object Tuner {
 
     /** Đọc trạng thái hiện tại để hiện lên màn hình. Gọi từ thread nền. */
     fun status(ctx: Context): String {
+        AppLog.setup(ctx)
+        AppLog.add("== làm mới thông số")
         val info = Backend.detect() ?: return NO_BACKEND
         val s = probe(ctx, info) ?: return NO_BACKEND
         return label(info) + "\n" + describe(s)
@@ -146,6 +172,9 @@ object Tuner {
 
     /** Ghi cap CPU/GPU/Hz/độ phân giải theo plan rồi đọc lại để báo kết quả thật. Gọi từ thread nền. */
     fun applyPlan(ctx: Context, plan: Plan, auto: Boolean): String {
+        AppLog.setup(ctx)
+        AppLog.add("== áp dụng plan: cpu=${plan.cpu}% gpu=${plan.gpu}% hz=${plan.hz} res=${plan.res} auto=$auto")
+
         val prefs = ctx.getSharedPreferences("cooltune", Context.MODE_PRIVATE)
         prefs.edit()
             .putInt("cpu", plan.cpu)
@@ -156,6 +185,7 @@ object Tuner {
             .apply()
 
         val info = Backend.detect() ?: return NO_BACKEND
+        AppLog.add("backend: ${info.kind} uid=${info.uid} sysfs=${info.sysfs}")
         val snap = probe(ctx, info) ?: return NO_BACKEND
         val sh = StringBuilder()
         val expect = mutableMapOf<String, Long>()
@@ -218,8 +248,12 @@ object Tuner {
         }
 
         if (sh.isNotEmpty()) {
-            Backend.run(info, sh.toString())
+            AppLog.add("lệnh sẽ chạy:\n" + sh.toString().trimEnd().lines().joinToString("\n") { "  > $it" })
+            val run = Backend.run(info, sh.toString())
+            AppLog.add("kết quả chạy: code=${run.code} err='${run.err.take(300)}' out='${run.out.take(300)}'")
             Thread.sleep(700)
+        } else {
+            AppLog.add("không có lệnh nào để chạy (plan toàn 'giữ nguyên' hoặc không hỗ trợ)")
         }
 
         val after = probe(ctx, info) ?: return NO_BACKEND
@@ -227,25 +261,46 @@ object Tuner {
 
         for (c in after.cpus) {
             val want = expect["/sys/devices/system/cpu/cpufreq/${c.name}/scaling_max_freq"] ?: continue
-            if (!near(c.max, want)) bad++
+            val ok = near(c.max, want)
+            if (!ok) bad++
+            AppLog.add("kiểm tra CPU ${c.name}: muốn=$want đọc lại=${c.max} ${if (ok) "OK" else "SAI"}")
         }
         for (g in after.gpus) {
             val want = expect[g.path + "/max_freq"] ?: continue
-            if (!near(g.max, want)) bad++
+            val ok = near(g.max, want)
+            if (!ok) bad++
+            AppLog.add("kiểm tra GPU ${g.path}: muốn=$want đọc lại=${g.max} ${if (ok) "OK" else "SAI"}")
         }
 
         if (plan.hz > 0) {
             val v = after.peakHz.toDoubleOrNull()
-            if (v == null || v.toInt() != plan.hz) bad++
+            val ok = v != null && v.toInt() == plan.hz
+            if (!ok) bad++
+            AppLog.add("kiểm tra Hz cài đặt: muốn=${plan.hz} đọc lại peak=${after.peakHz} min=${after.minHz} ${if (ok) "OK" else "SAI"}")
         } else if (plan.hz == 0) {
-            if (after.peakHz.isNotEmpty() && after.peakHz != "null") bad++
+            val ok = after.peakHz.isEmpty() || after.peakHz == "null"
+            if (!ok) bad++
+            AppLog.add("kiểm tra Hz về mặc định: peak=${after.peakHz} ${if (ok) "OK" else "SAI"}")
+        }
+
+        var realNote = ""
+        val rr = after.real
+        if (plan.hz > 0 && rr != null && abs(rr - plan.hz) > 1.0) {
+            realNote = "Lưu ý: Hz thật đọc được là $rr, khác ${plan.hz} đã cài (có thể hãng hoặc app đè, xem log)\n"
+            AppLog.add("kiểm tra Hz thật: muốn=${plan.hz} đọc=$rr LỆCH")
+        } else if (plan.hz > 0) {
+            AppLog.add("kiểm tra Hz thật: muốn=${plan.hz} đọc=$rr")
         }
 
         val a = after.screen
         if (resReset) {
-            if (a.physW > 0 && a.curW != a.physW) bad++
+            val ok = a.physW <= 0 || a.curW == a.physW
+            if (!ok) bad++
+            AppLog.add("kiểm tra độ phân giải về gốc: hiện=${a.curW}x${a.curH} gốc=${a.physW}x${a.physH} ${if (ok) "OK" else "SAI"}")
         } else if (wantW > 0) {
-            if (a.curW != wantW || a.curH != wantH) bad++
+            val ok = a.curW == wantW && a.curH == wantH
+            if (!ok) bad++
+            AppLog.add("kiểm tra độ phân giải: muốn=${wantW}x$wantH hiện=${a.curW}x${a.curH} ${if (ok) "OK" else "SAI"}")
         }
 
         val note = if (!info.sysfs && (plan.cpu < 100 || plan.gpu < 100)) {
@@ -258,6 +313,7 @@ object Tuner {
         } else {
             "⚠ $bad mục không đổi được (hãng khoá hoặc thermal đè lại)"
         }
-        return head + "\n" + note + label(info) + "\n" + describe(after)
+        AppLog.add("== xong: $head")
+        return head + "\n" + note + realNote + label(info) + "\n" + describe(after)
     }
 }

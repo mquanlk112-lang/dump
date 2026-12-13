@@ -1,7 +1,11 @@
 package com.cooltune.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
@@ -45,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var cpuBar: SeekBar
     private lateinit var gpuBar: SeekBar
     private lateinit var autoBox: CheckBox
+    private lateinit var logText: TextView
 
     private val permListener = Shizuku.OnRequestPermissionResultListener { _, _ -> refresh() }
 
@@ -87,6 +92,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.setup(this)
+        AppLog.add(
+            "--- CoolTune 1.2 | ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) | " +
+                "Android ${Build.VERSION.RELEASE} SDK ${Build.VERSION.SDK_INT} | ${Build.HARDWARE}"
+        )
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -120,6 +130,20 @@ class MainActivity : Activity() {
         root.addView(button("Cấp quyền Shizuku") { requestShizuku() })
         root.addView(button("Làm mới thông số") { refresh() })
 
+        root.addView(label("Log (chạm giữ để chọn chữ)", 15f))
+        logText = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        root.addView(logText)
+        root.addView(button("Copy log") { copyLog() })
+        root.addView(button("Xoá log") {
+            AppLog.clear()
+            showLog()
+        })
+
         setContentView(ScrollView(this).apply { addView(root) })
 
         val prefs = getSharedPreferences("cooltune", MODE_PRIVATE)
@@ -136,9 +160,10 @@ class MainActivity : Activity() {
         try {
             Shizuku.addRequestPermissionResultListener(permListener)
         } catch (e: Throwable) {
-            // Shizuku không có thì thôi, vẫn dùng root được
+            AppLog.add("Shizuku listener: ${e.javaClass.simpleName}: ${e.message}")
         }
 
+        showLog()
         refresh()
     }
 
@@ -149,6 +174,17 @@ class MainActivity : Activity() {
             // bỏ qua
         }
         super.onDestroy()
+    }
+
+    private fun showLog() {
+        val t = AppLog.tail(60)
+        logText.text = if (t.isEmpty()) "(chưa có log)" else t
+    }
+
+    private fun copyLog() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("CoolTune log", AppLog.read()))
+        status.text = "Đã copy toàn bộ log vào clipboard"
     }
 
     private fun showPlan(p: Tuner.Plan) {
@@ -179,16 +215,21 @@ class MainActivity : Activity() {
         try {
             if (!Shizuku.pingBinder()) {
                 status.text = "Shizuku chưa chạy. Mở app Shizuku, bật nó lên rồi bấm lại."
+                AppLog.add("cấp quyền Shizuku: binder chưa có")
+                showLog()
                 return
             }
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 refresh()
                 return
             }
+            AppLog.add("cấp quyền Shizuku: đang xin quyền")
             Shizuku.requestPermission(1001)
         } catch (e: Throwable) {
             status.text = "Không gọi được Shizuku: ${e.message}"
+            AppLog.add("cấp quyền Shizuku lỗi: ${e.javaClass.simpleName}: ${e.message}")
         }
+        showLog()
     }
 
     private fun doApply(plan: Tuner.Plan) {
@@ -196,7 +237,10 @@ class MainActivity : Activity() {
         status.text = "Đang áp dụng…"
         Thread {
             val r = Tuner.applyPlan(this, plan, auto)
-            runOnUiThread { status.text = r }
+            runOnUiThread {
+                status.text = r
+                showLog()
+            }
         }.start()
     }
 
@@ -204,7 +248,10 @@ class MainActivity : Activity() {
         status.text = "Đang đọc thông số…"
         Thread {
             val t = Tuner.status(this)
-            runOnUiThread { status.text = t }
+            runOnUiThread {
+                status.text = t
+                showLog()
+            }
         }.start()
     }
 }

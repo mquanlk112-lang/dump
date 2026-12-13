@@ -3,6 +3,7 @@
 #   CPU|policy|cur|min|max|hwmax|governor|freqs|governors   (kHz)
 #   GPU|path|cur|min|max|freqs|governor                     (thuong la Hz)
 #   HZ|peak_refresh_rate|min_refresh_rate
+#   HZREAL|dong dumpsys display|dong SurfaceFlinger activeMode|dong SurfaceFlinger refresh-rate
 #   WM|ket qua wm size|ket qua wm density
 #   TEMP|nhiet do pin (thuong la don vi 0.1 do C)
 
@@ -38,6 +39,13 @@ done
 
 if command -v settings >/dev/null 2>&1; then
   echo "HZ|$(settings get system peak_refresh_rate 2>/dev/null)|$(settings get system min_refresh_rate 2>/dev/null)"
+fi
+
+if command -v dumpsys >/dev/null 2>&1; then
+  hd=$(dumpsys display 2>/dev/null | grep -E "mActiveSfDisplayMode|mActiveModeId" | head -3 | tr '\n|' ' /')
+  hs=$(dumpsys SurfaceFlinger 2>/dev/null | grep -E "activeMode" | head -3 | tr '\n|' ' /')
+  hr=$(dumpsys SurfaceFlinger 2>/dev/null | grep -iE "refresh-rate" | head -3 | tr '\n|' ' /')
+  echo "HZREAL|$hd|$hs|$hr"
 fi
 
 if command -v wm >/dev/null 2>&1; then
