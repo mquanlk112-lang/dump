@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +23,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -35,22 +34,24 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,29 +68,77 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private val Bg = Color(0xFF0B0F14)
-private val CardBg = Color(0xFF141B24)
-private val ChipBg = Color(0xFF1E2836)
-private val Accent = Color(0xFF4ADE80)
-private val Muted = Color(0xFF8291A6)
-private val Danger = Color(0xFFF87171)
-private val Warn = Color(0xFFFBBF24)
-private val TextMain = Color(0xFFE8EEF6)
+private data class UiColors(
+    val bg: Color,
+    val card: Color,
+    val text: Color,
+    val sub: Color,
+    val accent: Color,
+    val chip: Color,
+    val divider: Color,
+    val danger: Color,
+    val warn: Color,
+    val trackOff: Color
+)
+
+private val LightUi = UiColors(
+    bg = Color(0xFFF3F3F3),
+    card = Color(0xFFFFFFFF),
+    text = Color(0xFF111111),
+    sub = Color(0xFF7B7B7B),
+    accent = Color(0xFF0381FE),
+    chip = Color(0xFFEDEDED),
+    divider = Color(0xFFF0F0F0),
+    danger = Color(0xFFD93B3B),
+    warn = Color(0xFFB26A00),
+    trackOff = Color(0xFFD5D5D5)
+)
+
+private val DarkUi = UiColors(
+    bg = Color(0xFF000000),
+    card = Color(0xFF1A1A1A),
+    text = Color(0xFFFFFFFF),
+    sub = Color(0xFF9C9C9C),
+    accent = Color(0xFF4C8DFF),
+    chip = Color(0xFF2B2B2B),
+    divider = Color(0xFF262626),
+    danger = Color(0xFFFF6B6B),
+    warn = Color(0xFFFFB84D),
+    trackOff = Color(0xFF3D3D3D)
+)
+
+private val LocalUi = staticCompositionLocalOf { LightUi }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = CardBg,
-                    onSurface = TextMain
+            val dark = isSystemInDarkTheme()
+            val ui = if (dark) DarkUi else LightUi
+            val scheme = if (dark) {
+                darkColorScheme(
+                    primary = ui.accent,
+                    background = ui.bg,
+                    surface = ui.card,
+                    onSurface = ui.text,
+                    onBackground = ui.text,
+                    surfaceVariant = ui.chip
                 )
-            ) {
-                BoostScreen()
+            } else {
+                lightColorScheme(
+                    primary = ui.accent,
+                    background = ui.bg,
+                    surface = ui.card,
+                    onSurface = ui.text,
+                    onBackground = ui.text,
+                    surfaceVariant = ui.chip
+                )
+            }
+            CompositionLocalProvider(LocalUi provides ui) {
+                MaterialTheme(colorScheme = scheme) {
+                    BoostScreen()
+                }
             }
         }
     }
@@ -99,6 +148,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun BoostScreen() {
     val ctx = LocalContext.current
+    val c = LocalUi.current
 
     var root by remember { mutableStateOf(false) }
     var shizukuOn by remember { mutableStateOf(false) }
@@ -167,65 +217,64 @@ fun BoostScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Bg)
+            .background(c.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = 18.dp, bottom = 24.dp)
     ) {
-        // ---------------- header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Accent.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("⚡", fontSize = 22.sp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text("PerfBoost", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "${Build.MANUFACTURER} ${Build.MODEL} • Android ${Build.VERSION.RELEASE}",
-                    color = Muted,
-                    fontSize = 11.sp
-                )
-            }
-        }
+        // ---------------- title
+        Text("PerfBoost", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}",
+            color = c.sub,
+            fontSize = 13.sp
+        )
 
         // ---------------- status
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Root", if (root) rootInfo.name else "Không", root, Modifier.weight(1f))
-                    Pill("Shizuku", if (shizukuOk) "Đã cấp" else if (shizukuOn) "Chưa cấp" else "Tắt", shizukuOk, Modifier.weight(1f))
-                    Pill("Hz hiện tại", "${curHz.roundToInt()} Hz", curHz > 0f, Modifier.weight(1f))
-                }
+        Section("Trạng thái") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    InfoRow(
+                        "Root",
+                        if (root) rootInfo.name + (if (rootInfo.temporary) " (tạm thời)" else "") else "Không"
+                    )
+                    RowDivider()
+                    InfoRow(
+                        "Shizuku",
+                        if (shizukuOk) "Đã cấp quyền" else if (shizukuOn) "Chưa cấp quyền" else "Tắt"
+                    )
+                    RowDivider()
+                    InfoRow("Tần số quét", "${curHz.roundToInt()} Hz")
 
-                if (!shizukuOk) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (shizukuOn) "Shizuku đang chạy — cấp quyền để dùng không cần Root."
-                            else "Chưa có Shizuku. Bật Shizuku bằng ADB / Wireless debugging.",
-                            color = Muted,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                val ok = Shell.requestShizuku()
-                                if (!ok) addLog(listOf("✗ Shizuku chưa chạy — hãy khởi động Shizuku trước"))
-                            },
-                            enabled = shizukuOn
+                    if (!shizukuOk) {
+                        RowDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Cấp quyền", color = if (shizukuOn) Accent else Muted, fontSize = 12.sp)
+                            Text(
+                                if (shizukuOn) "Shizuku đang chạy, chưa được cấp quyền."
+                                else "Chưa có Shizuku. Bật bằng ADB hoặc Wireless debugging.",
+                                color = c.sub,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val ok = Shell.requestShizuku()
+                                    if (!ok) addLog(listOf("✗ Shizuku chưa chạy — hãy khởi động Shizuku trước"))
+                                },
+                                enabled = shizukuOn
+                            ) {
+                                Text("Cấp quyền", color = if (shizukuOn) c.accent else c.sub, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
@@ -233,118 +282,118 @@ fun BoostScreen() {
         }
 
         // ---------------- root backend
-        RootCard(
-            info = rootInfo,
-            tempTools = tempTools,
-            onGrant = {
-                run {
-                    val r = RootBackend.requestRootGrant()
-                    if (r.code == 0 && r.out.contains("uid=0")) {
-                        listOf("✓ Đã cấp quyền root (${r.out.trim().take(60)})")
-                    } else {
-                        listOf("✗ Chưa có quyền root — " + r.out.lineSequence().firstOrNull().orEmpty().take(80))
+        Section("Root") {
+            RootCard(
+                info = rootInfo,
+                tempTools = tempTools,
+                onGrant = {
+                    run {
+                        val r = RootBackend.requestRootGrant()
+                        if (r.code == 0 && r.out.contains("uid=0")) {
+                            listOf("✓ Đã cấp quyền root (${r.out.trim().take(60)})")
+                        } else {
+                            listOf("✗ Chưa có quyền root — " + r.out.lineSequence().firstOrNull().orEmpty().take(80))
+                        }
                     }
-                }
-            },
-            onRefresh = {
-                tick++
-                addLog(listOf("• Đang kiểm tra lại root..."))
-            },
-            onOpen = { pkg ->
-                run {
-                    val ok = RootBackend.openManager(pkg)
-                    listOf(
-                        if (ok) "✓ Đã mở ${RootBackend.labelFor(pkg)}"
-                        else "✗ Không mở được ${RootBackend.labelFor(pkg)}"
-                    )
-                }
-            },
-            onInfo = { showTempInfo = true }
-        )
-
-        // ---------------- refresh rate
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tần số quét", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("Tối đa ${maxHz} Hz", color = Muted, fontSize = 11.sp)
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    FilterChip(
-                        selected = selHz == null,
-                        onClick = {
-                            selHz = null
-                            run { BoostEngine.refresh(null, root) }
-                        },
-                        label = { Text("Auto", fontSize = 12.sp) },
-                        colors = chipColors(selHz == null)
-                    )
-                    hzOptions.forEach { hz ->
-                        FilterChip(
-                            selected = selHz == hz,
-                            onClick = {
-                                selHz = hz
-                                run { BoostEngine.refresh(hz, root) }
-                            },
-                            label = { Text("$hz Hz", fontSize = 12.sp) },
-                            colors = chipColors(selHz == hz)
+                },
+                onRefresh = {
+                    tick++
+                    addLog(listOf("• Đang kiểm tra lại root..."))
+                },
+                onOpen = { pkg ->
+                    run {
+                        val ok = RootBackend.openManager(pkg)
+                        listOf(
+                            if (ok) "✓ Đã mở ${RootBackend.labelFor(pkg)}"
+                            else "✗ Không mở được ${RootBackend.labelFor(pkg)}"
                         )
                     }
+                },
+                onInfo = { showTempInfo = true }
+            )
+        }
+
+        // ---------------- refresh rate
+        Section("Tần số quét") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text("Tối đa ${maxHz} Hz", color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HzChip("Auto", selHz == null) {
+                            selHz = null
+                            run { BoostEngine.refresh(null, root) }
+                        }
+                        hzOptions.forEach { hz ->
+                            HzChip("$hz Hz", selHz == hz) {
+                                selHz = hz
+                                run { BoostEngine.refresh(hz, root) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Ghi trực tiếp peak_refresh_rate / min_refresh_rate qua shell (Shizuku hoặc Root).",
+                        color = c.sub,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
                 }
-                Text(
-                    "Ghi trực tiếp peak_refresh_rate / min_refresh_rate qua shell (Shizuku hoặc Root).",
-                    color = Muted,
-                    fontSize = 10.sp
-                )
             }
         }
 
         // ---------------- tweaks
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Text("Tối ưu", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Spacer(Modifier.height(4.dp))
-                ToggleRow(
-                    title = "Animation 0.5x",
-                    sub = "Giảm scale animation hệ thống để cảm giác mượt hơn",
-                    checked = anim,
-                    enabled = !busy,
-                    onChange = { on ->
-                        anim = on
-                        run { BoostEngine.animation(if (on) 0.5f else 1.0f, root) }
-                    }
-                )
-                ToggleRow(
-                    title = "CPU performance",
-                    sub = if (root) "Đưa tất cả nhân CPU về governor performance + max freq" else "Cần Root (sysfs chỉ ghi được với uid 0)",
-                    checked = cpuPerf,
-                    enabled = !busy && root,
-                    onChange = { on ->
-                        cpuPerf = on
-                        run { BoostEngine.cpu(on, root) }
-                    }
-                )
-                ToggleRow(
-                    title = "GPU performance",
-                    sub = if (root) "Đưa GPU về governor performance (Adreno / MediaTek)" else "Cần Root (sysfs chỉ ghi được với uid 0)",
-                    checked = gpuPerf,
-                    enabled = !busy && root,
-                    onChange = { on ->
-                        gpuPerf = on
-                        run { BoostEngine.gpu(on, root) }
-                    }
-                )
+        Section("Tối ưu") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    ToggleRow(
+                        title = "Animation 0.5x",
+                        sub = "Giảm scale animation hệ thống để cảm giác mượt hơn",
+                        checked = anim,
+                        enabled = !busy,
+                        onChange = { on ->
+                            anim = on
+                            run { BoostEngine.animation(if (on) 0.5f else 1.0f, root) }
+                        }
+                    )
+                    RowDivider()
+                    ToggleRow(
+                        title = "CPU performance",
+                        sub = if (root) "Đưa tất cả nhân CPU về governor performance + max freq"
+                        else "Cần Root (sysfs chỉ ghi được với uid 0)",
+                        checked = cpuPerf,
+                        enabled = !busy && root,
+                        onChange = { on ->
+                            cpuPerf = on
+                            run { BoostEngine.cpu(on, root) }
+                        }
+                    )
+                    RowDivider()
+                    ToggleRow(
+                        title = "GPU performance",
+                        sub = if (root) "Đưa GPU về governor performance (Adreno / MediaTek)"
+                        else "Cần Root (sysfs chỉ ghi được với uid 0)",
+                        checked = gpuPerf,
+                        enabled = !busy && root,
+                        onChange = { on ->
+                            gpuPerf = on
+                            run { BoostEngine.gpu(on, root) }
+                        }
+                    )
+                }
             }
         }
+
+        Spacer(Modifier.height(16.dp))
 
         // ---------------- actions
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -367,13 +416,13 @@ fun BoostScreen() {
                     }
                 },
                 enabled = !busy && (root || shizukuOk),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).height(50.dp),
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
+                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
             ) {
-                Text(if (busy) "Đang chạy..." else "Boost ngay", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(if (busy) "Đang chạy..." else "Boost ngay", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
-            OutlinedButton(
+            Button(
                 onClick = {
                     selHz = null
                     anim = false
@@ -390,43 +439,46 @@ fun BoostScreen() {
                     }
                 },
                 enabled = !busy && (root || shizukuOk),
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
             ) {
-                Text("Khôi phục", fontSize = 14.sp)
+                Text("Khôi phục", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
 
         // ---------------- log
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Nhật ký", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { logs = emptyList() }) {
-                        Text("Xoá", color = Muted, fontSize = 11.sp)
+        Section("Nhật ký") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { logs = emptyList() }) {
+                            Text("Xoá", color = c.sub, fontSize = 13.sp)
+                        }
                     }
+                    Text(
+                        if (logs.isEmpty()) "Chưa có log." else logs.joinToString("\n"),
+                        color = if (logs.isEmpty()) c.sub else c.text,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
                 }
-                Text(
-                    logs.joinToString("\n"),
-                    color = Color(0xFFB8C4D6),
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    fontFamily = FontFamily.Monospace
-                )
             }
         }
-
-        Spacer(Modifier.height(8.dp))
     }
 
     if (showTempInfo) {
         AlertDialog(
             onDismissRequest = { showTempInfo = false },
-            containerColor = CardBg,
-            title = { Text("Temp root là gì?", color = TextMain, fontWeight = FontWeight.Bold) },
+            containerColor = c.card,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Temp root là gì?", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Temp root (root tạm thời) chỉ có hiệu lực đến lần reboot tiếp theo. Cách bật:\n\n" +
@@ -434,14 +486,14 @@ fun BoostScreen() {
                         "2. Chạy tool, chọn đúng chuỗi kernel của máy (xem dòng Kernel ở card trên), đợi nó báo xong.\n" +
                         "3. Quay lại PerfBoost → bấm \"Cấp quyền Root\" → cho phép trong hộp thoại manager → bấm Boost.\n\n" +
                         "Sau reboot su sẽ mất: chạy lại tool rồi cấp quyền lại. App không tự chiếm root — nó chỉ dùng su có sẵn và nhắc bạn từng bước.",
-                    color = Color(0xFFC7D2E0),
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
+                    color = c.sub,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 )
             },
             confirmButton = {
                 TextButton(onClick = { showTempInfo = false }) {
-                    Text("Đã hiểu", color = Accent)
+                    Text("Đã hiểu", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -449,38 +501,67 @@ fun BoostScreen() {
 }
 
 @Composable
-private fun chipColors(selected: Boolean) = FilterChipDefaults.filterChipColors(
-    containerColor = ChipBg,
-    labelColor = Color(0xFFC7D2E0),
-    selectedContainerColor = Accent.copy(alpha = 0.18f),
-    selectedLabelColor = Accent
-)
+private fun Section(title: String, content: @Composable () -> Unit) {
+    val c = LocalUi.current
+    Column(Modifier.padding(top = 18.dp)) {
+        Text(
+            title,
+            color = c.sub,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 8.dp)
+        )
+        Spacer(Modifier.height(6.dp))
+        content()
+    }
+}
 
 @Composable
-private fun Pill(label: String, value: String, ok: Boolean, modifier: Modifier = Modifier) {
+private fun RowDivider() {
+    val c = LocalUi.current
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 18.dp, end = 18.dp),
+        thickness = 1.dp,
+        color = c.divider
+    )
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    val c = LocalUi.current
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(ChipBg)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(if (ok) Accent else Danger)
+        Text(label, color = c.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            value,
+            color = c.sub,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.width(7.dp))
-        Column {
-            Text(label, color = Muted, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun HzChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val c = LocalUi.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) c.accent else c.chip
+    ) {
+        Box(
+            modifier = Modifier.height(40.dp).padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
-                value,
-                color = TextMain,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text,
+                color = if (selected) Color.White else c.text,
+                fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             )
         }
     }
@@ -494,26 +575,32 @@ private fun ToggleRow(
     enabled: Boolean,
     onChange: (Boolean) -> Unit
 ) {
+    val c = LocalUi.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) TextMain else Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(sub, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+            Text(
+                title,
+                color = if (enabled) c.text else c.sub,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(sub, color = c.sub, fontSize = 12.sp, lineHeight = 16.sp)
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onChange,
             enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Bg,
-                checkedTrackColor = Accent,
-                uncheckedThumbColor = Muted,
-                uncheckedTrackColor = ChipBg,
+                checkedThumbColor = Color.White,
+                checkedTrackColor = c.accent,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = c.trackOff,
                 uncheckedBorderColor = Color.Transparent
             )
         )
@@ -529,111 +616,150 @@ private fun RootCard(
     onOpen: (String) -> Unit,
     onInfo: () -> Unit
 ) {
+    val c = LocalUi.current
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardBg),
-        shape = RoundedCornerShape(18.dp)
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        shape = RoundedCornerShape(26.dp)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Root backend", color = Muted, fontSize = 10.sp)
                     Text(
-                        if (info.su) listOf(info.name, info.version).filter { it.isNotBlank() }.joinToString(" · ")
-                        else "Chưa có root — dùng Shizuku hoặc bật temp root",
-                        color = TextMain,
-                        fontSize = 14.sp,
+                        if (info.su) info.name else "Chưa có root",
+                        color = c.text,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        when {
+                            !info.su -> "Shizuku đủ cho Hz và Animation; CPU/GPU cần root"
+                            info.version.isNotBlank() -> info.version
+                            else -> "Đã có quyền root"
+                        },
+                        color = c.sub,
+                        fontSize = 12.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Badge(
                     text = if (!info.su) "Không" else if (info.temporary) "Tạm thời" else "Bền",
-                    color = if (!info.su) Danger else if (info.temporary) Warn else Accent
+                    color = if (!info.su) c.danger else if (info.temporary) c.warn else c.accent
                 )
             }
 
             if (info.kernel.isNotBlank()) {
-                Text("Kernel ${info.kernel}", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Kernel ${info.kernel}",
+                    color = c.sub,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (!info.su) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = onGrant,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
-                    ) {
-                        Text("Cấp quyền Root", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "Bấm để hiện hộp thoại superuser — chỉ hoạt động khi su / temp root đã được bật",
-                        color = Muted,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        modifier = Modifier.weight(1f)
-                    )
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = onGrant,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                ) {
+                    Text("Cấp quyền Root", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
-            }
-
-            tempTools.forEach { pkg ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Tool temp root: ${RootBackend.labelFor(pkg)}",
-                        color = Color(0xFFC7D2E0),
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                        Text("Mở", color = Accent, fontSize = 11.sp)
-                    }
-                }
-            }
-            if (tempTools.isEmpty() && !info.su) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Chưa thấy tool temp root nào (Help Root, GhostLock...) trên máy.",
-                    color = Muted,
-                    fontSize = 10.sp
+                    "Chỉ hoạt động khi su / temp root đã được bật (Help Root, fastboot boot...).",
+                    color = c.sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
                 )
             }
 
             info.managers.forEach { pkg ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         "Quản lý: ${RootBackend.labelFor(pkg)}",
-                        color = Color(0xFFC7D2E0),
-                        fontSize = 11.sp,
+                        color = c.text,
+                        fontSize = 14.sp,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                        Text("Mở", color = Accent, fontSize = 11.sp)
+                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Mở", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
-            if (info.temporary) {
+            tempTools.forEach { pkg ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Tool temp root: ${RootBackend.labelFor(pkg)}",
+                        color = c.text,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Mở", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+            if (tempTools.isEmpty() && !info.su) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Temp root chỉ sống đến lần reboot tiếp theo. Sau khi khởi động lại, chạy lại công cụ temp root (Help Root / fastboot boot) rồi mở app để cấp lại quyền.",
-                    color = Warn,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp
+                    "Chưa thấy tool temp root nào (Help Root, GhostLock...) trên máy.",
+                    color = c.sub,
+                    fontSize = 12.sp
                 )
             }
 
+            if (info.temporary) {
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.warn.copy(alpha = 0.12f))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        "Temp root chỉ sống đến lần reboot tiếp theo. Sau khi khởi động lại, chạy lại công cụ temp root rồi mở app để cấp lại quyền.",
+                        color = c.warn,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onInfo, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                    Text("Temp root là gì?", color = Muted, fontSize = 11.sp)
+                TextButton(
+                    onClick = onInfo,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                ) {
+                    Text("Temp root là gì?", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                    Text("Kiểm tra lại", color = Accent, fontSize = 11.sp)
+                TextButton(
+                    onClick = onRefresh,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("Kiểm tra lại", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -645,11 +771,11 @@ private fun Badge(text: String, color: Color) {
     Text(
         text,
         color = color,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.14f))
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.12f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }
