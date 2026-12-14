@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +73,7 @@ private val ChipBg = Color(0xFF1E2836)
 private val Accent = Color(0xFF4ADE80)
 private val Muted = Color(0xFF8291A6)
 private val Danger = Color(0xFFF87171)
+private val Warn = Color(0xFFFBBF24)
 private val TextMain = Color(0xFFE8EEF6)
 
 class MainActivity : ComponentActivity() {
@@ -107,6 +111,8 @@ fun BoostScreen() {
     var gpuPerf by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var tick by remember { mutableStateOf(0) }
+    var rootInfo by remember { mutableStateOf(RootBackend.Info()) }
+    var showTempInfo by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
     val scope = rememberCoroutineScope()
@@ -136,9 +142,11 @@ fun BoostScreen() {
         }
     }
 
-    // Root check (cached, re-checked on refresh) + Shizuku state
+    // Root backend detection (Magisk / KernelSU family / APatch / temp root) + Shizuku state
     LaunchedEffect(tick) {
-        root = withContext(Dispatchers.IO) { Shell.rootAvailable(refresh = tick > 0) }
+        val info = withContext(Dispatchers.IO) { RootBackend.detect(refresh = tick > 0) }
+        rootInfo = info
+        root = info.su
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -190,7 +198,7 @@ fun BoostScreen() {
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Root", if (root) "Có" else "Không", root, Modifier.weight(1f))
+                    Pill("Root", if (root) rootInfo.name else "Không", root, Modifier.weight(1f))
                     Pill("Shizuku", if (shizukuOk) "Đã cấp" else if (shizukuOn) "Chưa cấp" else "Tắt", shizukuOk, Modifier.weight(1f))
                     Pill("Hz hiện tại", "${curHz.roundToInt()} Hz", curHz > 0f, Modifier.weight(1f))
                 }
@@ -218,6 +226,25 @@ fun BoostScreen() {
                 }
             }
         }
+
+        // ---------------- root backend
+        RootCard(
+            info = rootInfo,
+            onRefresh = {
+                tick++
+                addLog(listOf("• Đang kiểm tra lại root..."))
+            },
+            onOpen = { pkg ->
+                run {
+                    val ok = RootBackend.openManager(pkg)
+                    listOf(
+                        if (ok) "✓ Đã mở ${RootBackend.labelFor(pkg)}"
+                        else "✗ Không mở được ${RootBackend.labelFor(pkg)}"
+                    )
+                }
+            },
+            onInfo = { showTempInfo = true }
+        )
 
         // ---------------- refresh rate
         Card(
@@ -378,6 +405,31 @@ fun BoostScreen() {
 
         Spacer(Modifier.height(8.dp))
     }
+
+    if (showTempInfo) {
+        AlertDialog(
+            onDismissRequest = { showTempInfo = false },
+            containerColor = CardBg,
+            title = { Text("Temp root là gì?", color = TextMain, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Temp root (root tạm thời) chỉ có hiệu lực đến lần reboot tiếp theo.\n\n" +
+                        "• Công cụ exploit (Help Root, GhostLock, DirtyFrag...) nạp KernelSU / SukiSU vào kernel trong RAM, không cần mở bootloader.\n" +
+                        "• Hoặc fastboot boot init_boot/boot đã vá KernelSU (không flash vào máy).\n\n" +
+                        "Sau reboot, su sẽ mất — chỉ cần chạy lại công cụ hoặc fastboot boot lại. Manager KernelSU / KernelSU-Next / SukiSU Ultra / APatch vẫn dùng bình thường để cấp quyền cho app này.\n\n" +
+                        "Các tweak trong PerfBoost chạy y như với root bền, nhưng phải bấm Boost lại sau mỗi lần reboot.",
+                    color = Color(0xFFC7D2E0),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showTempInfo = false }) {
+                    Text("Đã hiểu", color = Accent)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -406,7 +458,14 @@ private fun Pill(label: String, value: String, ok: Boolean, modifier: Modifier =
         Spacer(Modifier.width(7.dp))
         Column {
             Text(label, color = Muted, fontSize = 10.sp)
-            Text(value, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                value,
+                color = TextMain,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -443,4 +502,92 @@ private fun ToggleRow(
             )
         )
     }
+}
+
+@Composable
+private fun RootCard(
+    info: RootBackend.Info,
+    onRefresh: () -> Unit,
+    onOpen: (String) -> Unit,
+    onInfo: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Root backend", color = Muted, fontSize = 10.sp)
+                    Text(
+                        if (info.su) listOf(info.name, info.version).filter { it.isNotBlank() }.joinToString(" · ")
+                        else "Chưa có root — dùng Shizuku hoặc bật temp root",
+                        color = TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Badge(
+                    text = if (!info.su) "Không" else if (info.temporary) "Tạm thời" else "Bền",
+                    color = if (!info.su) Danger else if (info.temporary) Warn else Accent
+                )
+            }
+
+            if (info.kernel.isNotBlank()) {
+                Text("Kernel ${info.kernel}", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            info.managers.forEach { pkg ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Quản lý: ${RootBackend.labelFor(pkg)}",
+                        color = Color(0xFFC7D2E0),
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Text("Mở", color = Accent, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            if (info.temporary) {
+                Text(
+                    "Temp root chỉ sống đến lần reboot tiếp theo. Sau khi khởi động lại, chạy lại công cụ temp root (Help Root / fastboot boot) rồi mở app để cấp lại quyền.",
+                    color = Warn,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onInfo, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                    Text("Temp root là gì?", color = Muted, fontSize = 11.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text("Kiểm tra lại", color = Accent, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Badge(text: String, color: Color) {
+    Text(
+        text,
+        color = color,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }

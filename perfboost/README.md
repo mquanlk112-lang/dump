@@ -10,7 +10,18 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **GPU performance:** đưa GPU về governor `performance` — hỗ trợ Adreno (`/sys/class/kgsl/kgsl-3d0/devfreq/governor`) và MediaTek (`/sys/kernel/gpu/gpu_governor`) (cần Root).
 - **Dọn nền:** `am kill-all`, xả cache RAM `drop_caches` (drop_caches cần Root).
 - **Boost ngay / Khôi phục:** một nút áp dụng hoặc hoàn tác toàn bộ cấu hình.
+- **Nhận diện root backend:** tự phát hiện Magisk, KernelSU, KernelSU-Next, SukiSU Ultra, APatch hoặc **temp root** (chỉ sống đến lần reboot), kèm phiên bản, kernel, manager đang cài (bấm **Mở** để nhảy sang app manager) và nút **Kiểm tra lại**.
+- **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
+
+## Temp root là gì?
+
+Root chỉ có hiệu lực trong phiên boot hiện tại, reboot là mất. Hai cách phổ biến:
+
+- **Exploit (Help Root, GhostLock, DirtyFrag...)**: nạp KernelSU/SukiSU vào kernel trong RAM, không cần mở bootloader; manager KernelSU / KernelSU-Next / SukiSU Ultra / APatch nhận root và cấp quyền cho app.
+- **`fastboot boot`** file `init_boot`/`boot` đã vá KernelSU (không flash vào máy).
+
+PerfBoost không tự khai thác root — nó dùng `su` có sẵn (bền hay tạm đều được), hiển thị trạng thái "Tạm thời" khi không thấy dấu vết manager bền, và nhắc bạn chạy lại công cụ temp root sau khi reboot rồi bấm **Boost lại**.
 
 ## Yêu cầu
 
