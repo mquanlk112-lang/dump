@@ -112,6 +112,7 @@ fun BoostScreen() {
     var busy by remember { mutableStateOf(false) }
     var tick by remember { mutableStateOf(0) }
     var rootInfo by remember { mutableStateOf(RootBackend.Info()) }
+    var tempTools by remember { mutableStateOf(listOf<String>()) }
     var showTempInfo by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
@@ -144,8 +145,12 @@ fun BoostScreen() {
 
     // Root backend detection (Magisk / KernelSU family / APatch / temp root) + Shizuku state
     LaunchedEffect(tick) {
-        val info = withContext(Dispatchers.IO) { RootBackend.detect(refresh = tick > 0) }
+        val (info, tools) = withContext(Dispatchers.IO) {
+            val i = RootBackend.detect(refresh = tick > 0)
+            i to RootBackend.findTempTools()
+        }
         rootInfo = info
+        tempTools = tools
         root = info.su
     }
     LaunchedEffect(Unit) {
@@ -230,6 +235,17 @@ fun BoostScreen() {
         // ---------------- root backend
         RootCard(
             info = rootInfo,
+            tempTools = tempTools,
+            onGrant = {
+                run {
+                    val r = RootBackend.requestRootGrant()
+                    if (r.code == 0 && r.out.contains("uid=0")) {
+                        listOf("✓ Đã cấp quyền root (${r.out.trim().take(60)})")
+                    } else {
+                        listOf("✗ Chưa có quyền root — " + r.out.lineSequence().firstOrNull().orEmpty().take(80))
+                    }
+                }
+            },
             onRefresh = {
                 tick++
                 addLog(listOf("• Đang kiểm tra lại root..."))
@@ -413,11 +429,11 @@ fun BoostScreen() {
             title = { Text("Temp root là gì?", color = TextMain, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Temp root (root tạm thời) chỉ có hiệu lực đến lần reboot tiếp theo.\n\n" +
-                        "• Công cụ exploit (Help Root, GhostLock, DirtyFrag...) nạp KernelSU / SukiSU vào kernel trong RAM, không cần mở bootloader.\n" +
-                        "• Hoặc fastboot boot init_boot/boot đã vá KernelSU (không flash vào máy).\n\n" +
-                        "Sau reboot, su sẽ mất — chỉ cần chạy lại công cụ hoặc fastboot boot lại. Manager KernelSU / KernelSU-Next / SukiSU Ultra / APatch vẫn dùng bình thường để cấp quyền cho app này.\n\n" +
-                        "Các tweak trong PerfBoost chạy y như với root bền, nhưng phải bấm Boost lại sau mỗi lần reboot.",
+                    "Temp root (root tạm thời) chỉ có hiệu lực đến lần reboot tiếp theo. Cách bật:\n\n" +
+                        "1. Cài manager KernelSU / KernelSU-Next / SukiSU Ultra / APatch + tool temp root (Help Root, GhostLock, DirtyFrag...) hoặc dùng fastboot boot init_boot đã vá KernelSU.\n" +
+                        "2. Chạy tool, chọn đúng chuỗi kernel của máy (xem dòng Kernel ở card trên), đợi nó báo xong.\n" +
+                        "3. Quay lại PerfBoost → bấm \"Cấp quyền Root\" → cho phép trong hộp thoại manager → bấm Boost.\n\n" +
+                        "Sau reboot su sẽ mất: chạy lại tool rồi cấp quyền lại. App không tự chiếm root — nó chỉ dùng su có sẵn và nhắc bạn từng bước.",
                     color = Color(0xFFC7D2E0),
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -507,6 +523,8 @@ private fun ToggleRow(
 @Composable
 private fun RootCard(
     info: RootBackend.Info,
+    tempTools: List<String>,
+    onGrant: () -> Unit,
     onRefresh: () -> Unit,
     onOpen: (String) -> Unit,
     onInfo: () -> Unit
@@ -538,6 +556,50 @@ private fun RootCard(
 
             if (info.kernel.isNotBlank()) {
                 Text("Kernel ${info.kernel}", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            if (!info.su) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = onGrant,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
+                    ) {
+                        Text("Cấp quyền Root", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Bấm để hiện hộp thoại superuser — chỉ hoạt động khi su / temp root đã được bật",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            tempTools.forEach { pkg ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Tool temp root: ${RootBackend.labelFor(pkg)}",
+                        color = Color(0xFFC7D2E0),
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { onOpen(pkg) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Text("Mở", color = Accent, fontSize = 11.sp)
+                    }
+                }
+            }
+            if (tempTools.isEmpty() && !info.su) {
+                Text(
+                    "Chưa thấy tool temp root nào (Help Root, GhostLock...) trên máy.",
+                    color = Muted,
+                    fontSize = 10.sp
+                )
             }
 
             info.managers.forEach { pkg ->

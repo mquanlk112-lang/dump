@@ -12,6 +12,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Boost ngay / Khôi phục:** một nút áp dụng hoặc hoàn tác toàn bộ cấu hình.
 - **Nhận diện root backend:** tự phát hiện Magisk, KernelSU, KernelSU-Next, SukiSU Ultra, APatch hoặc **temp root** (chỉ sống đến lần reboot), kèm phiên bản, kernel, manager đang cài (bấm **Mở** để nhảy sang app manager) và nút **Kiểm tra lại**.
 - **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
+- **Cấp quyền Root:** nút gọi `su -c id` để bật hộp thoại superuser của manager (khi su/temp root đã có), và tự dò tool temp root đã cài (Help Root, GhostLock, DirtyFrag...) để mở nhanh.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
 
 ## Temp root là gì?

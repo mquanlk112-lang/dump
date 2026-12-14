@@ -131,9 +131,26 @@ object RootBackend {
         else -> pkg
     }
 
-    /** Launches a manager app through root shell so package visibility rules don't block us. */
+    private const val TOOL_GREP = "helproot|ghostlock|dirtyfrag|temp.?root|mtk.?su|root.?tool"
+
+    /** Temp root tools (Help Root, ...) installed on the device, found through Shizuku or root. */
+    fun findTempTools(): List<String> {
+        val useRoot = Shell.rootAvailable()
+        if (!useRoot && !Shell.shizukuGranted()) return emptyList()
+        val r = Shell.exec("pm list packages 2>/dev/null | grep -Ei '$TOOL_GREP'", useRoot)
+        if (r.code != 0) return emptyList()
+        return r.out.lines()
+            .map { it.removePrefix("package:").trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    /** Runs `su -c id`, which triggers the superuser prompt of the active manager. */
+    fun requestRootGrant(): Shell.Result = Shell.exec("id", root = true)
+
+    /** Launches any package (manager or temp root tool) via monkey, root or Shizuku shell. */
     fun openManager(pkg: String): Boolean {
-        val r = Shell.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1", root = true)
+        val r = Shell.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1", root = Shell.rootAvailable())
         return r.code == 0
     }
 }
