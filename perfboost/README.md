@@ -1,0 +1,47 @@
+# PerfBoost
+
+App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root).
+
+## Tính năng
+
+- **Tần số quét (Hz):** đặt `peak_refresh_rate` / `min_refresh_rate` theo các mode màn hình hỗ trợ (60/90/120/144Hz...) hoặc trả về Auto.
+- **Animation 0.5x:** giảm `window_animation_scale`, `transition_animation_scale`, `animator_duration_scale`.
+- **CPU performance:** đưa toàn bộ nhân CPU về governor `performance` và khoá `scaling_min_freq` ở mức max (cần Root).
+- **GPU performance:** đưa GPU về governor `performance` — hỗ trợ Adreno (`/sys/class/kgsl/kgsl-3d0/devfreq/governor`) và MediaTek (`/sys/kernel/gpu/gpu_governor`) (cần Root).
+- **Dọn nền:** `am kill-all`, xả cache RAM `drop_caches` (drop_caches cần Root).
+- **Boost ngay / Khôi phục:** một nút áp dụng hoặc hoàn tác toàn bộ cấu hình.
+- **Nhật ký:** log kết quả từng lệnh ngay trong app.
+
+## Yêu cầu
+
+- Android 8.0+ (API 26+).
+- **Root** (Magisk / KernelSU / APatch) hoặc **Shizuku** đang chạy (bật qua ADB hoặc Wireless debugging).
+- Khi dùng Shizuku: mở app → bấm **Cấp quyền** → cho phép trong hộp thoại Shizuku.
+- Một số tweak sysfs (CPU/GPU governor, `drop_caches`) cần Root vì Shizuku chạy với uid `shell` không ghi được `/sys`.
+
+## Build
+
+```bash
+# Debug APK
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+
+# Release APK (ký bằng debug key để cài trực tiếp)
+./gradlew assembleRelease      # app/build/outputs/apk/release/app-release.apk
+```
+
+Hoặc đẩy lên GitHub, workflow `.github/workflows/perfboost-build.yml` sẽ tự build và đính kèm APK vào **Artifacts** (và tạo Release khi push tag).
+
+## Cấu trúc
+
+```
+app/src/main/java/com/mquan/perfboost/
+├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
+├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
+└── MainActivity.kt  # giao diện Jetpack Compose (Material 3, dark)
+```
+
+## Lưu ý
+
+- Đây là app tweak hệ thống: đổi governor/khoá xung có thể làm máy nóng hơn hoặc tốn pin hơn. Dùng **Khôi phục** để về mặc định.
+- Việc đặt `min_refresh_rate` cao có thể không giữ được trên một số ROM (ROM tự hạ Hz khi không chạm màn hình).
+- Không có gì được gửi ra ngoài máy — app chỉ chạy lệnh shell cục bộ.
