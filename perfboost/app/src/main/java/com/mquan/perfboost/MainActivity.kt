@@ -6,8 +6,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Display
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -163,10 +165,24 @@ fun BoostScreen() {
     var tick by remember { mutableStateOf(0) }
     var rootInfo by remember { mutableStateOf(RootBackend.Info()) }
     var tempTools by remember { mutableStateOf(listOf<String>()) }
+    var overlays by remember { mutableStateOf(listOf<ThemeEngine.Overlay>()) }
+    var installedOverlays by remember { mutableStateOf(setOf<String>()) }
     var showTempInfo by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
     val scope = rememberCoroutineScope()
+
+    val themePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !busy) {
+            busy = true
+            scope.launch {
+                val lines = withContext(Dispatchers.IO) { ThemeEngine.importTheme(ctx, uri) }
+                logs = (logs + lines).takeLast(80)
+                busy = false
+                tick++
+            }
+        }
+    }
 
     fun addLog(lines: List<String>) {
         logs = (logs + lines).takeLast(80)
@@ -202,6 +218,8 @@ fun BoostScreen() {
         rootInfo = info
         tempTools = tools
         root = info.su
+        overlays = withContext(Dispatchers.IO) { ThemeEngine.listOverlays() }
+        installedOverlays = ThemeEngine.installedByApp(ctx)
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -447,6 +465,79 @@ fun BoostScreen() {
             }
         }
 
+        // ---------------- theme (RRO overlays)
+        Section("Theme (RRO)") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text(
+                        "Cài theme dạng file .apk (RRO overlay) hoặc .zip chứa nhiều overlay qua Shizuku — chạy trên ColorOS/OPPO, không cần root.",
+                        color = c.sub,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { themePicker.launch(arrayOf("*/*")) },
+                            enabled = !busy && (root || shizukuOk),
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                        ) {
+                            Text("Chọn file theme", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (installedOverlays.isNotEmpty()) {
+                            Button(
+                                onClick = { run { ThemeEngine.uninstallAllInstalled(ctx) } },
+                                enabled = !busy,
+                                modifier = Modifier.height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                            ) {
+                                Text("Gỡ đã cài", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    if (overlays.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        overlays.forEach { ov ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        ov.pkg,
+                                        color = c.text,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(if (ov.enabled) "Đang bật" else "Đang tắt", color = c.sub, fontSize = 11.sp)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Switch(
+                                    checked = ov.enabled,
+                                    onCheckedChange = { on ->
+                                        run { listOf(ThemeEngine.setEnabled(ov.pkg, on)) }
+                                    },
+                                    enabled = !busy,
+                                    colors = oneUiSwitchColors(c)
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Chưa có overlay nào của người dùng được cài.", color = c.sub, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         // ---------------- log
         Section("Nhật ký") {
             Card(
@@ -595,14 +686,7 @@ private fun ToggleRow(
             checked = checked,
             onCheckedChange = onChange,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = c.accent,
-                checkedBorderColor = Color.Transparent,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = c.trackOff,
-                uncheckedBorderColor = Color.Transparent
-            )
+            colors = oneUiSwitchColors(c)
         )
     }
 }
@@ -765,6 +849,16 @@ private fun RootCard(
         }
     }
 }
+
+@Composable
+private fun oneUiSwitchColors(c: UiColors) = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = c.accent,
+    checkedBorderColor = Color.Transparent,
+    uncheckedThumbColor = Color.White,
+    uncheckedTrackColor = c.trackOff,
+    uncheckedBorderColor = Color.Transparent
+)
 
 @Composable
 private fun Badge(text: String, color: Color) {

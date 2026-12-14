@@ -13,6 +13,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Nhận diện root backend:** tự phát hiện Magisk, KernelSU, KernelSU-Next, SukiSU Ultra, APatch hoặc **temp root** (chỉ sống đến lần reboot), kèm phiên bản, kernel, manager đang cài (bấm **Mở** để nhảy sang app manager) và nút **Kiểm tra lại**.
 - **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
 - **Cấp quyền Root:** nút gọi `su -c id` để bật hộp thoại superuser của manager (khi su/temp root đã có), và tự dò tool temp root đã cài (Help Root, GhostLock, DirtyFrag...) để mở nhanh.
+- **Theme dạng file (RRO):** chọn file `.apk` overlay hoặc `.zip` chứa nhiều overlay APK → cài bằng `pm install -S` qua Shizuku, bật bằng `cmd overlay enable --user 0`; danh sách overlay người dùng có switch bật/tắt, nút **Gỡ đã cài**. Chạy trên ColorOS/OPPO (Android 11+), không cần root.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
 
 ## Temp root là gì?
@@ -23,6 +24,15 @@ Root chỉ có hiệu lực trong phiên boot hiện tại, reboot là mất. Ha
 - **`fastboot boot`** file `init_boot`/`boot` đã vá KernelSU (không flash vào máy).
 
 PerfBoost không tự khai thác root — nó dùng `su` có sẵn (bền hay tạm đều được), hiển thị trạng thái "Tạm thời" khi không thấy dấu vết manager bền, và nhắc bạn chạy lại công cụ temp root sau khi reboot rồi bấm **Boost lại**.
+
+## Theme dạng file (RRO)
+
+Giống ý tưởng của *Zipper for HyperOS/MIUI* nhưng dùng chuẩn Android RRO nên chạy được trên OPPO/ColorOS:
+
+- File `.apk` là một RRO overlay (có `<overlay android:targetPackage="..."/>` trong manifest) hoặc file `.zip` chứa nhiều overlay `.apk`.
+- App đẩy APK qua stdin vào `pm install -r -t -S <size>` (chạy bằng Shizuku uid shell), rồi bật bằng `cmd overlay enable --user 0 <package>`.
+- Danh sách overlay cài bởi người dùng hiện trong card **Theme (RRO)**, bật/tắt bằng switch; **Gỡ đã cài** gọi `pm uninstall` cho các package đã cài qua app.
+- File `.mtz` của MIUI/HyperOS **không** dùng được — định dạng đó do Theme Manager của Xiaomi xử lý, ColorOS không đọc. Cần file overlay APK (hoặc zip chứa overlay APK) đúng chuẩn Android.
 
 ## Yêu cầu
 
