@@ -2,6 +2,13 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.2.0 — Theme Store về bản ROM, Shizuku bị chặn quyền, hết CDATA trong tên theme
+
+- **Sửa Theme Store (bản 2.1.2) giờ xác minh rõ ràng hơn:** đọc `dumpsys package` để in `versionName`/`versionCode` và cho biết app đang chạy *bản cài đè trong `/data/app`* hay *bản gốc trên phân vùng ROM*; sau khi gỡ cập nhật thì kiểm tra lại `pm path`, bật lại bằng `pm install-existing` nếu ROM gỡ luôn app, xoá dữ liệu 2 lần, cấp `MANAGE_EXTERNAL_STORAGE`, rồi mở thử và đọc `logcat` xem còn hộp thoại *"unofficial source"* hay không.
+- **`Áp dụng ngay` khi chỉ có Shizuku:** ColorOS chặn `am startservice` vào `ThemeApplyService` bằng quyền signature `oppo.permission.OPPO_COMPONENT_SAFE` (shell uid 2000 không có). App thử lại bằng root nếu có; nếu không thì tự chuyển sang mở file `.theme` **đã vá `themeInfo.xml`** bằng Theme Store (`ACTION_VIEW` qua FileProvider) để mày bấm Nhập/Áp dụng — không cần root, không mất bản vá.
+- **Hết tên theme kiểu `<![CDATA[Aguskurniawan]]>`:** bỏ CDATA (`<![CDATA[..]]>` và `<![[CDATA[..]]>`) khi đọc `description.xml` của `.mtz`, sửa regex `<author>` để không ăn nhầm `<authors>`.
+- Test: 21 unit test (thêm `ThemeStoreRepairTest` cho nhận diện bản cài đè / bản gốc và làm sạch CDATA).
+
 ## 2.1.2 — sửa / khôi phục Theme Store Global
 
 - Thêm mục **Sửa Theme Store** dùng Root hoặc Shizuku.
@@ -84,6 +91,34 @@ File `.theme` là theme làm riêng cho ColorOS (từ OPPO Theme Store hoặc de
 - Tách `wallpaper` (zip con): `oppo_default_wallpaper` (màn hình chính) và `oppo_default_keyguard_wallpaper` (màn hình khóa), chọn thư mục độ phân giải gần nhất.
 - Tách nền khóa màn hình từ `lockscreen/lockstyle` → `advance/bg_<tỉ lệ>.jpg` (2400×1080 → `bg_20x9.jpg`), nhận biết `advance/manifest.xml` (khóa màn hình OPPO).
 - Tách font (`fonts`) → module root hoặc lưu `.ttf`; icon pack (`icons`) → xuất `.zip`.
+
+### 2.2.0: Theme Store bị cài đè bản Trung Quốc + Shizuku bị ColorOS chặn
+
+Hai chuyện thực tế trên máy đang dùng, đã xử lý trong 2.2.0:
+
+**1. Theme Store bản CN cài đè lên ROM quốc tế.** Triệu chứng: mở Theme Store hiện hộp thoại *"This app was installed from an unofficial source. Please install it from the app store."* (Exit / Go) và mọi lệnh áp dụng theme bị từ chối. Factory reset hết lỗi vì `/data` bị xoá, bản cài đè trong `/data/app` mất, ColorOS quay về APK trên phân vùng ROM. Card **Sửa Theme Store** làm đúng như vậy nhưng không mất dữ liệu gì khác (`ThemeStoreRepair.kt`):
+
+| Bước | Lệnh | Ý nghĩa |
+|---|---|---|
+| 1 | `am force-stop <pkg>` | tắt tiến trình đang lỗi |
+| 2 | `cmd package uninstall-system-updates <pkg>` | gỡ riêng bản cập nhật trong `/data/app`, quay về APK của ROM |
+| 3 | `pm install-existing --user <u> <pkg>` | bật lại bản gốc nếu ROM gỡ luôn app khi rollback |
+| 4 | `pm clear --user <u> <pkg>` (2 lần) | xoá data + cache của riêng app, như lần đầu mở máy |
+| 5 | `appops set <pkg> MANAGE_EXTERNAL_STORAGE allow` | để Theme Store đọc được file `.theme` trong Download |
+| 6 | `monkey -p <pkg> -c LAUNCHER 1` + đọc `logcat` | mở thử và kiểm tra còn hộp thoại "unofficial source" / lỗi quyền không |
+
+Log của bước này in rõ máy/ROM/vùng, `versionName`/`versionCode`, app đang là *bản cài đè trong `/data/app`* hay *bản gốc trên phân vùng ROM*, `pm path` sau khi rollback và có xác nhận hay không — không báo thành công khống. Nếu gói không phải app hệ thống (không có bản gốc trong ROM) thì chỉ xoá dữ liệu, không tự gỡ APK.
+
+**2. `am startservice` bị chặn với Shizuku.** Lỗi thật lấy từ máy:
+
+```
+Starting service: Intent { cmp=com.heytap.themestore/com.nearme.themespace.services.ThemeApplyService }
+  | Error: Requires permission oppo.permission.OPPO_COMPONENT_SAFE
+```
+
+`ThemeApplyService` được export kèm permission mức signature — shell uid 2000 (Shizuku) không có quyền này, chỉ uid 0 (root) mới gọi thẳng được. 2.2.0 vì vậy: thử lại bằng root nếu có; nếu vẫn bị từ chối thì **tự chuyển sang cách Theme Store tự nhập file** (`ACTION_VIEW` file `.theme` đã vá `themeInfo` qua FileProvider) và in hướng dẫn bấm Nhập/Áp dụng trong Theme Store — không cần root.
+
+**3. Tên/tác giả theme `.mtz` hiện raw XML.** File `description.xml` của MIUI bọc chuỗi trong `<![CDATA[..]]>`, có bản còn hỏng thành `<![[CDATA[..]]>`; regex cũ lại khớp `<authors>` như thẻ `<author>` nên app hiển thị nguyên `<author locale="en_US">…`. `MiuiTheme.clean()` giờ bóc CDATA, bỏ thẻ lồng và giải mã `&amp;`/`&lt;`… trước khi hiển thị.
 
 ### 2.1.0 sửa gì để "Áp dụng ngay" chạy thật
 
@@ -175,8 +210,9 @@ Hoặc đẩy lên GitHub, workflow `.github/workflows/perfboost-build.yml` sẽ
 app/src/main/java/com/mquan/perfboost/
 ├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
 ├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
+├── ThemeStoreRepair.kt # khôi phục Theme Store về bản gốc trong ROM (rollback + xoá data)
 ├── ThemePatch.kt    # sửa themeInfo.xml trước khi áp dụng: EditorVersion, UUID, packageInfo, resolution
-├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng\n├── ThemeStoreRepair.kt # rollback bản cập nhật Theme Store hệ thống + xóa data/cache riêng
+├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng
 ├── Ios17.kt         # theme iOS 17: sinh hình nền, squircle icon, dựng .theme, renderer live wallpaper
 ├── Ios17PreviewActivity.kt # màn hình xem trước iOS 17 (Compose)
 └── MainActivity.kt  # giao diện Jetpack Compose (Material 3, dark)

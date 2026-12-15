@@ -40,6 +40,9 @@ object ThemeApply {
     )
 
     private const val DEFAULT_SERVICE = "com.nearme.themespace.services.ThemeApplyService"
+
+    /** Texts the store prints when the component permission is missing. */
+    private val DENIED = listOf("OPPO_COMPONENT_SAFE", "Requires permission", "SecurityException", "Permission Denial")
     private const val WAIT_MS = 240_000L
 
     fun available(): Boolean = Shell.rootAvailable() || Shell.shizukuGranted()
@@ -92,7 +95,10 @@ object ThemeApply {
         log("• Chế độ: ${if (asRoot) "root" else "Shizuku (shell)"} · máy ${dw}x$dh · EditorVersion ${editor.ifBlank { "?" }}")
 
         // 1) patch themeInfo.xml (EditorVersion, UUID, module declarations, IsGlobalTheme)
-        val work = File(ctx.cacheDir, "apply").apply { mkdirs() }
+        val work = File(ctx.cacheDir, "apply").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
         val patched = File(work, "pb_${uuid.take(8)}.theme")
         val res = ThemePatch.patch(src, patched, uuid, editor, dw, dh, now)
         if (res == null) {
@@ -114,7 +120,6 @@ object ThemeApply {
         val size = sh("stat -c %s '$tmp' 2>/dev/null").out.trim().toLongOrNull() ?: -1L
         if (push.code != 0 || size != bytes.size.toLong()) {
             log("✗ Không chép được theme vào máy (${push.out.take(120).ifBlank { "size=$size" }})")
-            runCatching { patched.delete() }
             return out
         }
         val name = "${Wallpapers.safeName(theme.title)}_${uuid.take(6)}.theme"
@@ -127,10 +132,8 @@ object ThemeApply {
         }
         if (!cp.out.contains("OK")) {
             log("✗ Không chép được vào Download/PerfBoost: ${cp.out.take(160)}")
-            runCatching { patched.delete() }
             return out
         }
-        runCatching { patched.delete() }
         log("• Đã đưa file vào Download/PerfBoost/$name (${bytes.size / 1024} KB)")
 
         // 3) permissions + freezer + wake. Always restore the previous global setting,
@@ -147,11 +150,29 @@ object ThemeApply {
             Thread.sleep(800)
 
             // 4) Deliver the package. A non-zero shell exit is a failed start, not an accepted apply.
-            val start = sh("am startservice -n ${store.service} --es THEME_PATH '$dest'")
-            val startText = start.out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" | ")
-            if (start.code != 0 || startText.contains("Error", true) ||
-                startText.contains("Exception", true) || startText.contains("not found", true)) {
+            fun deliver(root: Boolean): Shell.Result =
+                Shell.exec("am startservice -n ${store.service} --es THEME_PATH '$dest'", root)
+            fun refused(r: Shell.Result, text: String): Boolean =
+                r.code != 0 || text.contains("Error", true) ||
+                    text.contains("Exception", true) || text.contains("not found", true)
+            fun textOf(r: Shell.Result): String = r.out.lineSequence()
+                .map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" | ")
+
+            var start = deliver(asRoot)
+            var startText = textOf(start)
+            if (refused(start, startText) && !asRoot && Shell.rootAvailable()) {
+                // uid 0 passes the OPPO_COMPONENT_SAFE component permission, shell (2000) does not
+                start = deliver(true)
+                startText = textOf(start)
+            }
+            if (refused(start, startText)) {
                 log("✗ Theme Store từ chối lệnh áp dụng: ${startText.take(200).ifBlank { "exit=${start.code}" }}")
+                if (DENIED.any { startText.contains(it, true) }) {
+                    log("• Đây là chặn quyền của ColorOS: Shizuku chạy bằng shell (uid 2000) không được cấp " +
+                        "oppo.permission.OPPO_COMPONENT_SAFE — chỉ Root mới gửi thẳng được vào ThemeApplyService.")
+                    log("• Cách không cần root: để Theme Store tự nhập file rồi bấm Nhập / Áp dụng:")
+                    OppoTheme.handOver(ctx, patched, name, store.pkg).forEach { log(it) }
+                }
                 return out
             }
             log("• Đã gửi lệnh áp dụng${if (startText.isNotBlank()) ": ${startText.take(120)}" else ""}")

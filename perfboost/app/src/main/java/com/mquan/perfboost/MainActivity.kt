@@ -1247,9 +1247,10 @@ private fun OppoThemeCard(
             Text(
                 "Theme OPPO (.theme) làm riêng cho ColorOS — hoặc file .mtz của Xiaomi: app tự chuyển " +
                     "sang .theme OPPO (hình nền, khóa màn hình, icon, ảnh xem trước). " +
-                    "\"Áp dụng ngay\" (cần Root hoặc Shizuku) sửa themeInfo cho khớp máy (EditorVersion, UUID mới, " +
-                    "khai báo đủ module) rồi gửi thẳng cho ThemeApplyService của Theme Store — đúng đường mà " +
-                    "Theme Store dùng khi bấm Áp dụng — sau đó đặt nốt hình nền khóa. Không có quyền thì dùng \"Mở Theme Store\".",
+                    "\"Áp dụng ngay\" sửa themeInfo cho khớp máy (EditorVersion, UUID mới, khai báo đủ module) " +
+                    "rồi gửi thẳng cho ThemeApplyService của Theme Store, sau đó đặt nốt hình nền khóa. " +
+                    "ColorOS chỉ cho Root gọi thẳng service đó — Shizuku (shell) thiếu quyền hệ thống " +
+                    "OPPO_COMPONENT_SAFE nên app sẽ tự mở file bằng Theme Store để mày bấm Áp dụng.",
                 color = c.sub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp
@@ -1347,7 +1348,12 @@ private fun OppoThemeCard(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
                 ) {
-                    Text("Áp dụng ngay (Root/Shizuku)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (root) "Áp dụng ngay (Root)" else "Áp dụng ngay (Shizuku → mở Theme Store)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
             }

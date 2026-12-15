@@ -549,8 +549,27 @@ object MiuiTheme {
     // ---------------------------------------------------------------- import: mtz
 
     private fun tag(xml: String, name: String): String {
-        val m = Regex("<$name[^>]*>(.*?)</$name>", RegexOption.DOT_MATCHES_ALL).find(xml) ?: return ""
-        return m.groupValues[1].trim()
+        // `(?:\s[^>]*)?` so <author> does not match <authors>, and CDATA is unwrapped below.
+        val m = Regex("<$name(?:\\s[^>]*)?>(.*?)</$name>", RegexOption.DOT_MATCHES_ALL).find(xml) ?: return ""
+        return clean(m.groupValues[1])
+    }
+
+    /**
+     * MIUI writes description.xml inside CDATA, and some packs are mangled to `<![CDATA[x]]>` or
+     * `<![[CDATA[x]]>`; both used to leak into the title/author shown in the app.
+     */
+    internal fun clean(raw: String): String {
+        var s = raw.trim()
+        val open = Regex("<!\\[+\\s*CDATA\\s*\\[+", RegexOption.IGNORE_CASE)
+        if (open.containsMatchIn(s)) {
+            s = open.replace(s, "")
+            s = s.replace("]]>", "")
+            s = s.replace(Regex("\\]+\\s*$"), "")
+        }
+        s = s.replace(Regex("<[^>]+>"), " ")
+        s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+            .replace("&apos;", "'").replace("&amp;", "&")
+        return s.replace(Regex("\\s+"), " ").trim()
     }
 
     fun importMtz(ctx: Context, file: File): List<String> {
@@ -569,7 +588,10 @@ object MiuiTheme {
                 z.getInputStream(it).use { s -> s.readBytes().toString(Charsets.UTF_8) }
             } ?: ""
             val title = tag(descXml, "title").ifBlank { file.nameWithoutExtension }
-            val author = tag(descXml, "author").ifBlank { tag(descXml, "designer") }
+            val author = tag(descXml, "author")
+                .ifBlank { tag(descXml, "designer") }
+                .ifBlank { tag(descXml, "authors") }
+                .ifBlank { tag(descXml, "designers") }
             val desc = tag(descXml, "description")
 
             clearAll(ctx)

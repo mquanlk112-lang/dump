@@ -3,6 +3,7 @@ package com.mquan.perfboost
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -450,26 +451,44 @@ object OppoTheme {
     // ---------------------------------------------------------------- actions
 
     /**
-     * Hands the `.theme` to ColorOS's Theme Store the way local themes are imported on
-     * ColorOS 16/17: the file is saved to `Download/PerfBoost/<name>.theme` and opened with
-     * `ACTION_VIEW`, so the store registers it under "我的 → 主题" where the user taps 应用.
+     * Hands a `.theme` to ColorOS's Theme Store the way local themes are imported on ColorOS
+     * 16/17: the file goes to `Download/PerfBoost/<name>.theme` and is opened with `ACTION_VIEW`,
+     * so the store registers it under "我的 → 主题" where the user taps 应用.
      */
     fun openInThemeStore(ctx: Context, theme: Theme): List<String> {
-        val out = mutableListOf<String>()
         val src = File(theme.file)
         if (!src.exists()) return listOf("✗ Không còn file .theme gốc — nhập lại theme")
-
         val name = Wallpapers.safeName(theme.title) + ".theme"
         val uri = Wallpapers.saveToDownloads(ctx, src, name, "application/octet-stream")
             ?: return listOf("✗ Không lưu được file vào Download/PerfBoost")
+        return handOverUri(ctx, uri, name, null)
+    }
 
+    /**
+     * Opens an already-built `.theme` (the patched copy in the app cache) in Theme Store. Used as
+     * the fallback when the direct `ThemeApplyService` call is refused with
+     * `oppo.permission.OPPO_COMPONENT_SAFE` (Shizuku's shell uid cannot hold that permission).
+     */
+    fun handOver(ctx: Context, file: File, displayName: String, preferredPkg: String? = null): List<String> {
+        if (!file.exists()) return listOf("✗ Không còn file .theme để mở")
+        val uri = try {
+            FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+        } catch (t: Throwable) {
+            Wallpapers.saveToDownloads(ctx, file, displayName, "application/octet-stream")
+        } ?: return listOf("✗ Không chia sẻ được file .theme cho Theme Store")
+        return handOverUri(ctx, uri, displayName, preferredPkg)
+    }
+
+    private fun handOverUri(ctx: Context, uri: Uri, name: String, preferredPkg: String?): List<String> {
+        val out = mutableListOf<String>()
         val base = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/octet-stream")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        for (pkg in STORE_PACKAGES) {
+        val order = listOfNotNull(preferredPkg) + STORE_PACKAGES.filter { it != preferredPkg }
+        for (pkg in order) {
             if (start(ctx, Intent(base).setPackage(pkg))) {
-                out += "✓ Đã mở Theme Store với file .theme — chọn Nhập / Áp dụng"
+                out += "✓ Đã mở Theme Store với $name — chọn Nhập / Áp dụng"
                 out += "  (hoặc Theme Store → 我的 → 主题 → chạm theme → Áp dụng)"
                 return out
             }
