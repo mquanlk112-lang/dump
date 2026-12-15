@@ -32,13 +32,25 @@ object LiveWallpaper {
     private const val PREFS = "perfboost"
     private const val KEY = "live_cfg"
 
-    data class Cfg(val day: String?, val night: String?, val dock: Boolean)
+    const val MODE_MI = "mi"
+    const val MODE_IOS = "ios17"
+
+    data class Cfg(val day: String?, val night: String?, val dock: Boolean, val mode: String = MODE_MI)
 
     fun save(ctx: Context, t: MiuiTheme.Theme) {
         val o = JSONObject()
             .put("day", t.liveDay ?: "")
             .put("night", t.liveNight ?: "")
             .put("dock", t.dock)
+            .put("mode", MODE_MI)
+        ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY, o.toString()).apply()
+    }
+
+    /** Selects the built-in iOS 17 animated wallpaper (light by day, dark at night). */
+    fun saveIos(ctx: Context, dock: Boolean = true) {
+        val o = JSONObject()
+            .put("mode", MODE_IOS)
+            .put("dock", dock)
         ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY, o.toString()).apply()
     }
 
@@ -46,9 +58,12 @@ object LiveWallpaper {
         val raw = ctx.getSharedPreferences(PREFS, 0).getString(KEY, null) ?: return null
         return runCatching {
             val o = JSONObject(raw)
+            if (o.optString("mode", MODE_MI) == MODE_IOS) {
+                return@runCatching Cfg(null, null, o.optBoolean("dock", true), MODE_IOS)
+            }
             val d = o.optString("day").takeIf { it.isNotBlank() && File(it).exists() }
             val n = o.optString("night").takeIf { it.isNotBlank() && File(it).exists() }
-            if (d == null && n == null) null else Cfg(d, n, o.optBoolean("dock"))
+            if (d == null && n == null) null else Cfg(d, n, o.optBoolean("dock"), MODE_MI)
         }.getOrNull()
     }
 
@@ -63,6 +78,16 @@ object LiveWallpaper {
             return listOf("✗ Theme này không có hình nền động (miwallpaper)")
         }
         save(ctx, t)
+        return openPicker(ctx)
+    }
+
+    /** iOS 17 live wallpaper — no theme file needed. */
+    fun setIos(ctx: Context, dock: Boolean = true): List<String> {
+        saveIos(ctx, dock)
+        return openPicker(ctx)
+    }
+
+    private fun openPicker(ctx: Context): List<String> {
         val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
             putExtra(
                 WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -102,6 +127,7 @@ class LiveWallpaperService : WallpaperService() {
         private var day: Bitmap? = null
         private var night: Bitmap? = null
         private var dock = false
+        private var mode = LiveWallpaper.MODE_MI
         private var cfgKey = ""
         private var xOffset = 0.5f
 
@@ -118,6 +144,27 @@ class LiveWallpaperService : WallpaperService() {
         private val tick = object : Runnable {
             override fun run() {
                 if (!visible) return
+                if (mode == LiveWallpaper.MODE_IOS) {
+                    // iOS 17 live wallpaper: drift the blobs every 50 ms, cross-fade light/dark.
+                    val want = if (LiveWallpaper.isNightNow()) 1f else 0f
+                    if (want != target) {
+                        target = want
+                        animFrom = blend
+                        animStart = System.currentTimeMillis()
+                        animating = true
+                    }
+                    if (animating) {
+                        val t = ((System.currentTimeMillis() - animStart) / 1500f).coerceIn(0f, 1f)
+                        blend = animFrom + (target - animFrom) * ease(t)
+                        if (t >= 1f) {
+                            animating = false
+                            blend = target
+                        }
+                    }
+                    draw()
+                    handler.postDelayed(this, 50)
+                    return
+                }
                 val want = if (LiveWallpaper.isNightNow()) 1f else 0f
                 if (want != target) {
                     target = want
@@ -188,12 +235,13 @@ class LiveWallpaperService : WallpaperService() {
 
         private fun loadIfNeeded() {
             val cfg = LiveWallpaper.load(applicationContext) ?: return
-            val key = "${cfg.day}|${cfg.night}|${cfg.dock}"
+            val key = "${cfg.mode}|${cfg.day}|${cfg.night}|${cfg.dock}"
             if (key == cfgKey) return
             cfgKey = key
+            mode = cfg.mode
+            dock = cfg.dock
             day = cfg.day?.let { decode(it) }
             night = cfg.night?.let { decode(it) }
-            dock = cfg.dock
             dockKey = ""
             dockDay = null
             dockNight = null
@@ -231,6 +279,10 @@ class LiveWallpaperService : WallpaperService() {
             val h = c.height.toFloat()
             if (w <= 0f || h <= 0f) return
             c.drawColor(Color.BLACK)
+            if (mode == LiveWallpaper.MODE_IOS) {
+                Ios17Live.draw(c, w.toInt(), h.toInt(), blend, System.currentTimeMillis(), dock)
+                return
+            }
 
             val dx = (xOffset - 0.5f) * w * 0.06f
             val d = day

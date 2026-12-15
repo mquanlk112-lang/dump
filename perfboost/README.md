@@ -1,6 +1,6 @@
 # PerfBoost
 
-App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh.
+App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
 ## Tính năng
 
@@ -18,6 +18,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Chuyển theme Xiaomi (.mtz) → OPPO (.theme):** quăng file `.mtz` vào là app tự dựng một `.theme` ColorOS: hình nền chính + khóa (`oppo_default_wallpaper` / `oppo_default_keyguard_wallpaper`), icon pack (`res/drawable-xxhdpi/<pkg>.png`), khóa màn hình (`lockscreen/lockstyle` — giữ MAML gốc nếu đơn giản, không thì dựng bản ColorOS có nền + đồng hồ + kéo lên mở khóa), ảnh xem trước (`picture/`), `themeInfo.xml` đúng `EditorVersion` của máy, UUID mới, `packageInfo` khai báo đủ module. Sau đó bấm **Áp dụng ngay**.
 - **Theme Xiaomi/HyperOS (.mtz / backup Theme Manager):** đọc file `.mtz` hoặc bản sao lưu `.bak`/`.zip` của `com.android.thememanager` → lấy tên/tác giả/mô tả + ảnh preview, **hình nền** (đặt trực tiếp hoặc qua trình đặt hình nền của máy), **font** (module root nếu có root, không thì lưu `.ttf`) và **icon pack** (xuất `.zip`). Không cần root hay Shizuku cho phần đọc file.
 - **Hình nền động (miwallpaper):** dựng lại hiệu ứng của theme Xiaomi bằng `WallpaperService` của app — ảnh day/night cross-fade theo giờ (06:00–18:00 là ngày, có hiệu ứng mờ dần 1.5s khi đổi), dock kính mờ ở đáy (blur vùng ảnh phía sau + tint trắng 20% + viền sáng, đúng tỉ lệ 1040×274 / radius 100 / cách đáy 90 trên khung 1080×2400), parallax nhẹ khi vuốt trang. Đặt bằng `ACTION_CHANGE_LIVE_WALLPAPER` → ColorOS hiện màn hình xem trước, bấm Áp dụng.
+- **Theme iOS 17:** hình nền gradient iOS 17 (tối/sáng) đặt trực tiếp; hình nền động (blob màu trôi + dock kính lỏng, tự sáng ngày / tối đêm); tạo file `.theme` cho ColorOS gồm wallpaper, khóa màn hình kiểu iOS 17 (đồng hồ lớn `HH:mm`, ngày, vuốt lên mở khóa), icon squircle cho toàn bộ app đã cài và ảnh xem trước; font Inter (thay SF Pro) cài bằng module root; màn hình **Xem trước iOS 17** mô phỏng khóa màn hình (vuốt lên, vân tay), màn hình chính (icon app thật trong squircle, dock kính) và trung tâm điều khiển.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
 
 ## Temp root là gì?
@@ -84,6 +85,34 @@ Không chuyển được (engine MIUI, không có tên resource tương ứng tr
 
 Lưu ý: cùng một UUID thì Theme Store coi là "đã áp dụng" và bỏ qua, nên mỗi lần chuyển app sinh UUID mới — muốn áp lại chỉ cần chuyển lại file.
 
+## Theme iOS 17 (2.0.0)
+
+Card **iOS 17** trong app gồm 6 phần, mỗi phần áp dụng được thật trên ColorOS trừ phần xem trước:
+
+| Nút | Làm gì | Cần quyền |
+|---|---|---|
+| **Xem trước iOS 17** | Màn hình mô phỏng toàn màn hình: khóa màn hình (ngày + đồng hồ lớn, vuốt lên hoặc chạm vân tay để mở), màn hình chính (icon app đã cài được mask squircle, dock kính lỏng, chấm trang), trung tâm điều khiển (ô bật/tắt, thanh sáng, âm lượng kéo được) | Không |
+| **Tạo theme iOS 17 (.theme)** | Dựng file `.theme` cho ColorOS rồi nhập vào danh sách Theme OPPO bên dưới | Không |
+| **Hình nền tối / sáng** | Sinh hình nền gradient iOS 17 đúng độ phân giải máy, đặt màn hình chính + khóa (có fallback sang trình đặt hình nền hệ thống) | Không |
+| **Hình nền động** | Bật `LiveWallpaperService` ở chế độ iOS 17: 5 blob màu trôi chậm, tự chuyển bản sáng (06:00–18:00) / tối, dock kính lỏng (blur lấy từ chính nền) | Không |
+| **Font iOS (Root)** | Cài font Inter (SIL OFL — bản mã nguồn mở gần nhất với SF Pro) làm font hệ thống: module Magisk/KernelSU/APatch thay các file `sans-serif` trong `/system/etc/fonts.xml`, map đúng weight Regular / Medium / SemiBold / Bold | Root |
+
+File `.theme` sinh ra gồm:
+
+- `themeInfo.xml` — `EditorVersion` lấy từ `ro.oplus.theme.version` của máy, UUID mới mỗi lần tạo, `packageInfo` khai báo `wallpaper`, `lockscreen`, `icons`, `picture`.
+- `wallpaper` — `oppo_default_wallpaper` + `oppo_default_keyguard_wallpaper` (gradient iOS 17, JPEG).
+- `lockscreen/lockstyle` — MAML ColorOS: `<DateTime format="HH:mm" size="230">` (đồng hồ lớn kiểu iOS 17), dòng ngày `EEE, d MMMM`, dòng "Vuốt lên để mở khóa", `<ExternCommand command="unlock">` khi kéo lên; kèm `advance/<tỉ lệ>/manifest.xml` cho mọi tỉ lệ màn hình.
+- `icons` — `res/drawable-xxhdpi/<package>.png` cho từng app đang có icon ngoài màn hình chính: app adaptive icon được vẽ nền + foreground vào squircle bán kính 22,37% (tỉ lệ góc iOS), app thường được đặt vào squircle trắng.
+- `picture` — `preview_lock`, `preview_launcher`, `thumbnail` vẽ sẵn bằng Canvas (đồng hồ + ngày; lưới icon + dock).
+
+Sau khi tạo, dùng thẻ **Theme OPPO** ngay bên dưới để **Áp dụng ngay** (Root/Shizuku) hoặc **Mở Theme Store** → Dùng thử / Áp dụng.
+
+### Giới hạn thật tế trên ColorOS
+
+- App thường **không thể** thay khóa màn hình, trung tâm điều khiển hay hiệu ứng vân tay của hệ thống — chỉ có engine theme của ColorOS (file `.theme` qua Theme Store) mới đổi được khóa màn hình / icon / hình nền hệ thống, và RRO overlay (đã hỗ trợ ở card Theme) đổi được một phần màu/status bar.
+- Ảnh nền, icon, đồng hồ trong theme là **dựng lại theo phong cách iOS 17** (gradient, squircle, bố cục đồng hồ), không chứa asset gốc của Apple; SF Pro là font có bản quyền nên app dùng **Inter** (SIL OFL, có kèm `assets/fonts/OFL-Inter.txt`).
+- Một số ROM ColorOS chặn cài `.theme` ngoài Theme Store — khi đó dùng nút "Mở Theme Store" hoặc chỉ dùng hình nền / hình nền động / font.
+
 ## Yêu cầu
 
 - Android 8.0+ (API 26+).
@@ -109,6 +138,8 @@ Hoặc đẩy lên GitHub, workflow `.github/workflows/perfboost-build.yml` sẽ
 app/src/main/java/com/mquan/perfboost/
 ├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
 ├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
+├── Ios17.kt         # theme iOS 17: sinh hình nền, squircle icon, dựng .theme, renderer live wallpaper
+├── Ios17PreviewActivity.kt # màn hình xem trước iOS 17 (Compose)
 └── MainActivity.kt  # giao diện Jetpack Compose (Material 3, dark)
 ```
 

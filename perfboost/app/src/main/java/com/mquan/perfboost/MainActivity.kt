@@ -1,6 +1,7 @@
 package com.mquan.perfboost
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -483,6 +484,20 @@ fun BoostScreen() {
             ) {
                 Text("Khôi phục", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
+        }
+
+        // ---------------- iOS 17 theme
+        Section("iOS 17") {
+            Ios17Card(
+                busy = busy,
+                root = root,
+                onPreview = { ctx.startActivity(Intent(ctx, Ios17PreviewActivity::class.java)) },
+                onBuild = { run { Ios17.buildTheme(ctx) } },
+                onWallDark = { run { Ios17.applyWallpaper(ctx, true) } },
+                onWallLight = { run { Ios17.applyWallpaper(ctx, false) } },
+                onLive = { run { LiveWallpaper.setIos(ctx) } },
+                onFont = { run { FontEngine.applyIos(ctx) } }
+            )
         }
 
         // ---------------- theme (RRO overlays)
@@ -1021,6 +1036,114 @@ private fun Badge(text: String, color: Color) {
             .background(color.copy(alpha = 0.12f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
+}
+
+@Composable
+private fun Ios17Card(
+    busy: Boolean,
+    root: Boolean,
+    onPreview: () -> Unit,
+    onBuild: () -> Unit,
+    onWallDark: () -> Unit,
+    onWallLight: () -> Unit,
+    onLive: () -> Unit,
+    onFont: () -> Unit
+) {
+    val c = LocalUi.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        shape = RoundedCornerShape(26.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text(
+                "Theme iOS 17 cho ColorOS: hình nền gradient iOS 17 (tĩnh và động), theme .theme có khóa màn hình " +
+                    "kiểu iOS 17 (đồng hồ lớn, ngày, vuốt lên mở khóa), icon squircle cho app đã cài, font Inter " +
+                    "(bản mã nguồn mở thay cho SF Pro). ColorOS không cho app thường thay khóa màn hình / trung tâm " +
+                    "điều khiển / vân tay hệ thống — bấm \"Xem trước\" để xem bản mô phỏng đầy đủ.",
+                color = c.sub,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onPreview,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+            ) {
+                Text("Xem trước iOS 17 (khóa · trung tâm điều khiển · vân tay)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onBuild,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+            ) {
+                Text("Tạo theme iOS 17 (.theme)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onWallDark,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                ) {
+                    Text("Hình nền tối", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                Button(
+                    onClick = onWallLight,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                ) {
+                    Text("Hình nền sáng", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onLive,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                ) {
+                    Text("Hình nền động", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                Button(
+                    onClick = onFont,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                ) {
+                    Text(
+                        if (root) "Font iOS (Root)" else "Font iOS (cần Root)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Sau khi tạo theme: dùng thẻ Theme OPPO bên dưới → \"Áp dụng ngay\" (Root/Shizuku) hoặc \"Mở Theme Store\" → Dùng thử / Áp dụng.",
+                color = c.sub,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

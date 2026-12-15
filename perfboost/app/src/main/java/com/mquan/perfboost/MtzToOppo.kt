@@ -361,7 +361,7 @@ object MtzToOppo {
         }
     }
 
-    private fun ratiosFor(dw: Int, dh: Int): List<String> {
+    internal fun ratiosFor(dw: Int, dh: Int): List<String> {
         val g = gcd(maxOf(dw, dh), minOf(dw, dh))
         val own = "${maxOf(dw, dh) / g}x${minOf(dw, dh) / g}"
         return (listOf(own) + RATIOS).distinct()
@@ -398,7 +398,7 @@ object MtzToOppo {
 </Lockscreen>
 """
 
-    private fun themeInfoXml(
+    internal fun themeInfoXml(
         title: String, author: String, desc: String, uuid: String, editorVersion: String,
         modules: List<String>, dw: Int, dh: Int, now: String
     ): String = buildString {
@@ -521,7 +521,7 @@ object MtzToOppo {
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun newUuid(): String {
+    internal fun newUuid(): String {
         val b = ByteArray(16)
         SecureRandom().nextBytes(b)
         return b.joinToString("") { String.format("%02X", it) }

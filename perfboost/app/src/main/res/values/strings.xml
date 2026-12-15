@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PerfBoost</string>
-    <string name="live_wallpaper_desc">Hình nền động từ theme Xiaomi (day/night + dock kính mờ)</string>
+    <string name="live_wallpaper_desc">Hình nền động: theme Xiaomi (day/night) hoặc iOS 17 (gradient động + dock kính lỏng)</string>
 </resources>

@@ -108,6 +108,12 @@ object FontEngine {
         }
         logs += "• Đã tạo module ${(zip.length() / 1024 / 1024).coerceAtLeast(1)} MB"
 
+        installModule(ctx, title, zip, logs)
+        return logs
+    }
+
+    /** Shared module installer: push the zip, hand it to the root manager, export a copy. */
+    private fun installModule(ctx: Context, title: String, zip: File, logs: MutableList<String>) {
         val remote = "/data/local/tmp/perfboost_font.zip"
         val push = Shell.execWithInput("cat > $remote", zip.readBytes(), root = true)
         val path = if (push.code == 0) remote else zip.absolutePath
@@ -140,6 +146,93 @@ object FontEngine {
         } else {
             logs += "• Chưa cài tự động được — mở manager (Magisk/KernelSU/APatch) → Modules → cài file vừa lưu rồi reboot."
         }
+    }
+
+    // ---------------------------------------------------------------- iOS 17 font (Inter)
+
+    private fun pickWeight(
+        name: String, regular: ByteArray, medium: ByteArray, semibold: ByteArray, bold: ByteArray
+    ): ByteArray {
+        val n = name.lowercase()
+        return when {
+            n.contains("black") || n.contains("heavy") || n.contains("extrabold") -> bold
+            n.contains("semibold") || n.contains("demibold") -> semibold
+            n.contains("bold") -> bold
+            n.contains("medium") -> medium
+            else -> regular
+        }
+    }
+
+    /** Module that maps every sans-serif font file to the matching Inter weight (SF Pro stand-in). */
+    fun buildIosModule(
+        dir: File, plan: Plan,
+        regular: ByteArray, medium: ByteArray, semibold: ByteArray, bold: ByteArray
+    ): File? {
+        if (plan.files.isEmpty()) return null
+        dir.mkdirs()
+        val zip = File(dir, "PerfBoostIosFont.zip")
+        return try {
+            ZipOutputStream(zip.outputStream().buffered()).use { zos ->
+                zos.setLevel(1)
+                zos.putNextEntry(ZipEntry("module.prop"))
+                zos.write(
+                    """
+                    id=perfboost_font_ios
+                    name=iOS 17 font (Inter)
+                    version=1.0
+                    versionCode=1
+                    author=PerfBoost
+                    description=Inter (SIL OFL) as an iOS/SF Pro style system font, installed by PerfBoost
+                    """.trimIndent().toByteArray()
+                )
+                zos.closeEntry()
+                plan.files.forEach { name ->
+                    zos.putNextEntry(ZipEntry("system/fonts/$name"))
+                    zos.write(pickWeight(name, regular, medium, semibold, bold))
+                    zos.closeEntry()
+                }
+            }
+            zip
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private fun raw(ctx: Context, id: Int): ByteArray? = try {
+        ctx.resources.openRawResource(id).use { it.readBytes() }
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** Installs the bundled Inter font as the system sans-serif font (needs root). */
+    fun applyIos(ctx: Context): List<String> {
+        val logs = mutableListOf<String>()
+        if (!Shell.rootAvailable()) {
+            logs += "✗ Chưa có root: ColorOS không cho app đổi font hệ thống."
+            logs += "• Font iOS 17 (Inter — bản mã nguồn mở thay cho SF Pro) đã có sẵn trong app; cần root bền (Magisk/KernelSU/APatch) để cài qua module."
+            return logs
+        }
+        val plan = plan(systemFontsXml())
+        if (plan.files.isEmpty()) {
+            logs += "✗ Không đọc được /system/etc/fonts.xml — không biết file font nào cần thay"
+            return logs
+        }
+        val regular = raw(ctx, R.font.inter_regular)
+        val medium = raw(ctx, R.font.inter_medium)
+        val semibold = raw(ctx, R.font.inter_semibold)
+        val bold = raw(ctx, R.font.inter_bold)
+        if (regular == null || medium == null || semibold == null || bold == null) {
+            logs += "✗ Thiếu font trong APK"
+            return logs
+        }
+        val zip = buildIosModule(File(ctx.cacheDir, "fontmod"), plan, regular, medium, semibold, bold)
+        if (zip == null) {
+            logs += "✗ Không tạo được module font"
+            return logs
+        }
+        logs += "• Font hệ thống sẽ thay: ${plan.files.joinToString(", ")}"
+        logs += "• Module Inter: ${(zip.length() / 1024).coerceAtLeast(1)} KB"
+        installModule(ctx, "iOS 17 font", zip, logs)
         return logs
     }
 }
