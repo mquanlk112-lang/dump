@@ -9,6 +9,12 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Theme Store packages: needed to hand a .theme file over with ACTION_VIEW. -->
+        <package android:name="com.heytap.themestore" />
+        <package android:name="com.oplus.themestore" />
+        <package android:name="com.nearme.themestore" />
+        <package android:name="com.oppo.themestore" />
+        <package android:name="com.coloros.themestore" />
     </queries>
 
     <application

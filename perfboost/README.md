@@ -64,9 +64,26 @@ File `.theme` là theme làm riêng cho ColorOS (từ OPPO Theme Store hoặc de
 - Tách `wallpaper` (zip con): `oppo_default_wallpaper` (màn hình chính) và `oppo_default_keyguard_wallpaper` (màn hình khóa), chọn thư mục độ phân giải gần nhất.
 - Tách nền khóa màn hình từ `lockscreen/lockstyle` → `advance/bg_<tỉ lệ>.jpg` (2400×1080 → `bg_20x9.jpg`), nhận biết `advance/manifest.xml` (khóa màn hình OPPO).
 - Tách font (`fonts`) → module root hoặc lưu `.ttf`; icon pack (`icons`) → xuất `.zip`.
-- **Áp dụng ngay (Root/Shizuku)**: chép `.theme` vào thư mục của Theme Store, cấp `MANAGE_EXTERNAL_STORAGE`, tạm tắt `cached_apps_freezer`, rồi gửi `am startservice -n <store>/ThemeApplyService --es THEME_PATH <path>` — đúng chuỗi lệnh Theme Store dùng khi bấm **Áp dụng**; chờ `applied_default_theme_package_name` đổi sang UUID của theme (theme lớn mất 1–3 phút) rồi khôi phục cài đặt. Nhờ đó ColorOS nạp **cả** khóa màn hình (`lockstyle`), status bar, launcher, system UI. Có root thì còn đánh thức tiến trình store bị freezer nhốt (`cgroup.freeze = 0`).
-- **Mở Theme Store**: gửi file `.theme` sang Theme Store của OPPO (`com.heytap.themestore`, action `com.oplus.themestore.action.PREVIEW_THEME` / `oppo.intent.action.OPPO_PREVIEW_THEME` của `ThemeDetailActivity`) để hiện trang xem trước rồi bấm **Dùng thử / Áp dụng**. Nếu máy không gọi được Theme Store, app lưu file vào `Download/PerfBoost/` và hướng dẫn mở bằng File Manager → chọn Theme Store.
-- Theme chỉ có widget (`theme-widget/`) vẫn nhập được — dùng **Mở Theme Store** để cài widget pack.
+
+### 2.1.0 sửa gì để "Áp dụng ngay" chạy thật
+
+Bản 2.0.0 tạo ra `.theme` nhưng ColorOS bỏ qua vì thiếu đúng mấy thứ engine theme kiểm tra. 2.1.0 làm lại toàn bộ đường gửi theme theo chuỗi lệnh đã được kiểm chứng trên ColorOS 16/17:
+
+1. **Sửa `themeInfo.xml` ngay trước khi áp dụng** (`ThemePatch.kt`):
+   - `EditorVersion` = `ro.oplus.theme.version` của máy đang chạy (lệch là Theme Store dừng với `ThemeOSVersion is diff`);
+   - `IsGlobalTheme = 1`, `AutoGenerate = 0`, `VersionName`/`VersionCode`/`StandardVersion` đủ;
+   - `UUID`/`PackageName` **mới mỗi lần áp dụng** (trùng UUID đang dùng thì ColorOS coi là "đã áp dụng" và không làm gì);
+   - `<packageInfo>` dựng lại từ **đúng các entry có trong zip** (module `icons`/`lockscreen`/`wallpaper`/`picture`… kèm version `_003` nếu có) — `ThemeApplyService` chỉ giải nén module nào được khai báo, thiếu khai báo là icon bị bỏ qua và còn xoá icon đang dùng;
+   - `<resolutionInfo>` thêm độ phân giải máy + `1920*1080`, `960*540` như theme thật.
+2. **Gửi theme đúng đường của Theme Store** (`ThemeApply.kt`):
+   - tìm `ThemeApplyService` thật trên máy bằng `dumpsys package` (không phụ thuộc package visibility);
+   - đẩy file qua `/data/local/tmp` rồi `cp` sang `/sdcard/Download/PerfBoost/<tên>.theme`;
+   - `appops set com.heytap.themestore MANAGE_EXTERNAL_STORAGE allow`;
+   - tắt `cached_apps_freezer`, bật màn hình, `am force-stop` store rồi `am startservice -n <store>/<service> --es THEME_PATH <path>`;
+   - chờ `applied_default_theme_package_name` = UUID mới (tối đa 240s), trong lúc chờ thì **đánh thức `:applyTheme` khỏi freezer của ColorOS** (`/sys/fs/cgroup/apps/uid_<uid>/cgroup.freeze = 0`, cần root);
+   - nếu thất bại thì đọc `logcat` lọc đúng mấy tag của Theme Store (`ApplyColorThemeFromOS12`, `ThemeOSVersion`, `uxdesign`…) để biết lý do.
+3. **Đặt nốt hình nền khóa**: đường OS12+ của ColorOS chỉ đẩy `oppo_default_wallpaper`, bỏ qua `oppo_default_keyguard_wallpaper`, nên sau khi áp dụng app đặt màn hình khóa bằng `WallpaperManager` (`FLAG_LOCK`) từ đúng ảnh keyguard của theme.
+4. **Mở Theme Store**: lưu `.theme` vào `Download/PerfBoost/` rồi gửi `ACTION_VIEW` thẳng sang `com.heytap.themestore` (hoặc hộp thoại chọn app) — Theme Store 16/17 nhập file vào **我的 → 主题**, bấm **Áp dụng**. Đây là đường dùng khi không có Root/Shizuku.
 
 ### Chuyển theme Xiaomi `.mtz` sang `.theme` OPPO
 
@@ -76,14 +93,14 @@ Chọn file `.mtz` như bình thường: app vẫn tách phần dùng trực ti�
 |---|---|
 | `wallpaper/default_wallpaper.*` | `wallpaper` → `res/drawable-xxhdpi-<W>x<H>/oppo_default_wallpaper.*` |
 | `wallpaper/default_lock_wallpaper.*` | `wallpaper` → `res/drawable-xxhdpi-<W>x<H>/oppo_default_keyguard_wallpaper.*` |
-| `icons` (zip, `res/drawable-xxhdpi/<pkg>.png`) | `icons` (giữ nguyên tên package, bỏ file rác) |
-| `lockscreen` (`advance/manifest.xml` MAML) | `lockscreen/lockstyle`: giữ nguyên MAML nếu chỉ dùng lệnh ColorOS hiểu; nếu là MAML động của MIUI (`BinderCommand`, `ExternalCommands`, `config.xml`, version 2) thì dựng bản ColorOS: nền khóa theme + đồng hồ + kéo lên mở khóa, kèm `advance/<tỉ lệ>/manifest.xml` cho mọi tỉ lệ màn hình |
-| `preview/*` | `picture/res/drawable-xxhdpi-<W>x<H>/preview_lock|launcher|menu|set|msg|dial.png` + `thumbnail.png` (JPEG được mã hoá lại thành PNG) |
-| `description.xml` | `themeInfo.xml`: `EditorVersion` = `ro.oplus.theme.version` của máy, UUID/PackageName mới, `packageInfo` khai báo đúng module có trong gói, `resolutionInfo` theo màn hình |
+| `icons` (zip, `res/drawable-xxhdpi/<pkg>.png`) | `icons`: giữ tên `<pkg>.png` + **`allApps.xml`** map tên file → package (launcher ColorOS đọc bảng này), bỏ file rác |
+| `lockscreen` (`advance/manifest.xml` MAML) | `lockscreen/lockstyle`: MAML MIUI và ColorOS cùng họ cú pháp nên **giữ nguyên** nếu chỉ dùng thẻ chung (Var, Image, Text, DateTime, Group, Button, Triggers, animation…): sửa `src` của `<Wallpaper>`, thêm `displayDesktop`, thêm `<Unlocker>` nếu thiếu. Nếu script dùng thành phần MIUI (weather/steps `ContentProviderBinder`, `BinderCommand`, `config.xml`, version 2) thì dựng bản ColorOS: nền khóa của theme + **đồng hồ/ngày lấy đúng vị trí, cỡ, màu, format từ script MIUI** + `<Unlocker>` vuốt lên, kèm `advance/<tỉ lệ>/manifest.xml` cho mọi tỉ lệ |
+| `preview/*` | `picture/res/drawable-xxhdpi-<W>x<H>/` + `drawable-xxhdpi/`: `preview_lock`, `preview_menu`, `preview_play`, `preview_third`, `thumbnail` (đúng 4 slot Theme Store hiển thị) |
+| `description.xml` | `themeInfo.xml`: `IsGlobalTheme=1`, `EditorVersion` = `ro.oplus.theme.version`, UUID mới, `packageInfo` đủ module, `resolutionInfo` theo màn hình + chuẩn, `AutoGenerate=0` |
 
 Không chuyển được (engine MIUI, không có tên resource tương ứng trên ColorOS): `com.android.systemui`, `com.miui.home`, `com.android.settings/contacts/mms`, `framework-miui-res`, widget `clock_*`, `aod`. App ghi rõ những phần bị bỏ qua trong log. Font vẫn dùng nút **Áp dụng font** ở card Theme Xiaomi (module root) — theme OPPO không khai báo module `fonts` vì định dạng font của ColorOS khác MIUI.
 
-Lưu ý: cùng một UUID thì Theme Store coi là "đã áp dụng" và bỏ qua, nên mỗi lần chuyển app sinh UUID mới — muốn áp lại chỉ cần chuyển lại file.
+Sau khi chuyển, theme xuất hiện ở card **Theme OPPO** bên dưới: bấm **Áp dụng ngay** (Root/Shizuku) hoặc **Mở Theme Store** → Nhập → 我的 → 主题 → Áp dụng.
 
 ## Theme iOS 17 (2.0.0)
 
@@ -138,6 +155,8 @@ Hoặc đẩy lên GitHub, workflow `.github/workflows/perfboost-build.yml` sẽ
 app/src/main/java/com/mquan/perfboost/
 ├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
 ├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
+├── ThemePatch.kt    # sửa themeInfo.xml trước khi áp dụng: EditorVersion, UUID, packageInfo, resolution
+├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng
 ├── Ios17.kt         # theme iOS 17: sinh hình nền, squircle icon, dựng .theme, renderer live wallpaper
 ├── Ios17PreviewActivity.kt # màn hình xem trước iOS 17 (Compose)
 └── MainActivity.kt  # giao diện Jetpack Compose (Material 3, dark)

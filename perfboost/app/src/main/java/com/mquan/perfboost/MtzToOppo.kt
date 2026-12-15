@@ -19,11 +19,19 @@ import java.util.zip.ZipOutputStream
  * What maps 1:1 between the two formats:
  *  - `wallpaper/default_wallpaper.*` + `default_lock_wallpaper.*` -> `wallpaper` zip
  *    (`oppo_default_wallpaper` / `oppo_default_keyguard_wallpaper`).
- *  - `icons` zip -> `icons` zip (`res/drawable-xxhdpi/<package>.png`, same naming as MIUI).
- *  - `preview/` images -> `picture/res/drawable-*` (`preview_lock`, `preview_launcher`, ...).
- *  - `lockscreen` (MAML `advance/` tree) -> `lockscreen/lockstyle`. Simple MIUI manifests are
- *    portable as-is; complex ones (binder commands, config.xml, animation graphs) are replaced
- *    by a clean ColorOS lock screen built from the theme's lock wallpaper + clock + slide unlock.
+ *  - `icons` zip -> `icons` zip (`res/drawable-xxhdpi/<package>.png` + `allApps.xml` index,
+ *    the same layout real ColorOS themes ship).
+ *  - `preview/` images -> `picture/res/drawable-*` (`preview_lock`, `preview_menu`,
+ *    `preview_play`, `preview_third`, `thumbnail` — the four slots the Theme Store shows).
+ *  - `lockscreen` (MAML `advance/` tree) -> `lockscreen/lockstyle`. ColorOS and MIUI share the
+ *    MAML dialect, so scripts using only common elements are ported as-is (wallpaper src fixed,
+ *    `<Unlocker>` added when missing); scripts needing MIUI-only providers / v2 tags fall back to
+ *    a clean ColorOS lock screen rebuilt from the theme's own lock wallpaper and clock elements.
+ *
+ * `themeInfo.xml` is written like a real ColorOS 16/17 global theme: `IsGlobalTheme=1`,
+ * `EditorVersion` from `ro.oplus.theme.version`, `packageInfo` listing every module, and
+ * `<resolutionInfo>` with the device resolution. [ThemeApply] re-checks these fields once more
+ * right before delivering the package to the Theme Store.
  *
  * Everything that is MIUI-only (status bar / launcher / system app resources, MAML widgets,
  * MIUI binder commands) has no ColorOS equivalent and is skipped.
@@ -42,7 +50,7 @@ object MtzToOppo {
     private val RATIOS = listOf("16x9", "2x1", "11x5", "13x6", "19x9", "20x9", "67x30", "301x135", "403x180")
 
     private val MIUI_ONLY = listOf(
-        "BinderCommand", "ExternalCommands", "config.xml", "DataCommand", "SensorCommand",
+        "BinderCommand", "config.xml", "DataCommand", "SensorCommand",
         "<WebView", "<Video", "<Maml", "version=\"2\"", "version='2'"
     )
 
@@ -54,7 +62,7 @@ object MtzToOppo {
         val dw = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val dh = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val editor = Shell.runLocal(arrayOf("getprop", "ro.oplus.theme.version"), 3000)
-            .out.trim().ifBlank { "16000" }
+            .out.trim().ifBlank { "17000" }
         val outDir = File(ctx.filesDir, "convert").apply { mkdirs() }
         val logs = mutableListOf<String>()
         val res = convert(mtz, outDir, dw, dh, editor, logs) { bytes ->
@@ -142,14 +150,16 @@ object MtzToOppo {
                     val b = readBytes(z, e, 8 * 1024 * 1024) ?: continue
                     if (thumb == null) thumb = b
                     val low = e.name.lowercase()
+                    // ColorOS Theme Store only shows four preview slots: lock / menu / play / third.
                     val key = when {
-                        low.contains("clock") -> null
+                        low.contains("clock") && !low.contains("lockscreen") -> null
                         low.contains("lockscreen") || low.contains("lock_") || low.contains("_lock") -> "preview_lock"
-                        low.contains("launcher") || low.contains("home") -> "preview_launcher"
-                        low.contains("icons") -> "preview_menu"
-                        low.contains("statusbar") || low.contains("status_bar") -> "preview_set"
-                        low.contains("contact") || low.contains("dial") -> "preview_dial"
-                        low.contains("mms") || low.contains("sms") || low.contains("msg") -> "preview_msg"
+                        low.contains("launcher") || low.contains("home") || low.contains("desktop") -> "preview_menu"
+                        low.contains("music") || low.contains("play") || low.contains("video") ||
+                            low.contains("statusbar") || low.contains("status_bar") || low.contains("systemui") -> "preview_play"
+                        low.contains("icons") || low.contains("contact") || low.contains("dial") ||
+                            low.contains("mms") || low.contains("sms") || low.contains("msg") ||
+                            low.contains("setting") || low.contains("third") -> "preview_third"
                         else -> null
                     } ?: continue
                     if (!previews.containsKey(key)) previews[key] = b
@@ -199,10 +209,17 @@ object MtzToOppo {
 
                     if (hasWall) addFile(zo, "wallpaper", wallpaperZip)
                     if (hasIcons) addFile(zo, "icons", iconsZip)
-                    if (hasLock) addFile(zo, "lockscreen/lockstyle", lockZip)
+                    if (hasLock) {
+                        putBytes(zo, "lockscreen/", ByteArray(0))
+                        addFile(zo, "lockscreen/lockstyle", lockZip)
+                    }
 
                     if (modules.contains("picture")) {
                         val folder = "picture/res/drawable-xxhdpi-${dw}x${dh}"
+                        putBytes(zo, "picture/", ByteArray(0))
+                        putBytes(zo, "picture/res/", ByteArray(0))
+                        putBytes(zo, "$folder/", ByteArray(0))
+                        putBytes(zo, "picture/res/drawable-xxhdpi/", ByteArray(0))
                         for ((k, raw) in previews) {
                             val v = toPng?.invoke(raw) ?: raw
                             putBytes(zo, "$folder/$k.png", v)
@@ -250,39 +267,59 @@ object MtzToOppo {
         }
     }
 
-    /** Copies the PNGs of a MIUI icon pack into an OPPO icon package. */
+    /**
+     * Copies the PNGs of a MIUI icon pack into an OPPO icon package and writes the
+     * `allApps.xml` index the ColorOS launcher reads (`<icon name="pkg.png" package="pkg"/>`).
+     */
     private fun buildIconsZip(src: File, out: File, notes: MutableList<String>): Boolean {
         var count = 0
+        var mapped = 0
+        val apps = StringBuilder()
         ZipOutputStream(out.outputStream().buffered()).use { zo ->
             ZipInputStream(src.inputStream().buffered()).use { zin ->
                 while (true) {
                     val e = zin.nextEntry ?: break
                     if (e.isDirectory) continue
-                    val n = e.name.replace('\\', '/')
+                    val n = e.name.replace('\\', '/').trimStart('/')
                     val base = n.substringAfterLast('/')
                     if (!n.lowercase().endsWith(".png")) continue
-                    if (!n.startsWith("res/", true)) continue
-                    if (base.startsWith(".") || n.contains("__MACOSX")) continue
+                    if (base.startsWith(".") || n.contains("__MACOSX") || n.contains("..")) continue
+                    val target = if (n.startsWith("res/", true)) n else "res/drawable-xxhdpi/$base"
                     val data = zin.readBytes()
-                    putBytes(zo, n, data)
+                    putBytes(zo, target, data)
                     count++
+                    val pkg = base.substringBeforeLast('.')
+                    if (pkg.contains('.') && pkg.none { it.isWhitespace() }) {
+                        apps.append("  <icon name=\"").append(esc(base)).append("\" package=\"").append(esc(pkg)).append("\"/>\n")
+                        mapped++
+                    }
                 }
+            }
+            if (mapped > 0) {
+                val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<iconinfo>\n$apps</iconinfo>\n"
+                putBytes(zo, "allApps.xml", xml.toByteArray(Charsets.UTF_8))
             }
         }
         if (count == 0) {
             out.delete()
             return false
         }
-        notes += "• Icon: $count icon PNG từ icon pack MIUI"
+        notes += "• Icon: $count PNG từ icon pack MIUI" + if (mapped > 0) " · allApps.xml map $mapped app" else ""
         return true
     }
 
     /**
-     * Builds `lockscreen/lockstyle`. Uses the theme's own MAML when it only relies on commands
-     * ColorOS's engine understands, otherwise generates a ColorOS lock screen (wallpaper +
-     * clock + slide up to unlock) from the theme's lock wallpaper.
+     * Builds `lockscreen/lockstyle` for ColorOS.
+     *
+     * ColorOS and MIUI both use the MAML dialect, so a MIUI lock screen script is ported as-is
+     * when it only relies on shared elements (Var, Image, Text, DateTime, Group, Button,
+     * Triggers, animations...). Scripts that need MIUI-only providers (weather / steps) or MIUI
+     * v2 tags fall back to a clean ColorOS lock screen rebuilt from the theme's own lock
+     * wallpaper and clock elements.
      */
-    private fun buildLockstyle(lockTmp: File?, out: File, fallbackBg: Pair<String, ByteArray>?, dw: Int, dh: Int, notes: MutableList<String>): Boolean {
+    private fun buildLockstyle(
+        lockTmp: File?, out: File, fallbackBg: Pair<String, ByteArray>?, dw: Int, dh: Int, notes: MutableList<String>
+    ): Boolean {
         var zf: ZipFile? = null
         try {
             zf = try {
@@ -290,68 +327,64 @@ object MtzToOppo {
             } catch (t: Throwable) {
                 null
             }
-
-            var manifest: String? = null
-            if (zf != null) {
-                val m = zf.entries().asSequence().firstOrNull {
-                    !it.isDirectory && it.name.equals("advance/manifest.xml", true)
-                }
-                if (m != null) manifest = readBytes(zf, m, 4 * 1024 * 1024)?.toString(Charsets.UTF_8)
+            val entries = zf?.entries()?.asSequence()?.filter { !it.isDirectory }?.toList().orEmpty()
+            val manifestEntry = entries.firstOrNull {
+                it.name.equals("advance/manifest.xml", true) || it.name.equals("manifest.xml", true)
             }
+            val prefix = if (manifestEntry?.name?.startsWith("advance/", true) == true) "advance/" else ""
+            val manifest = manifestEntry?.let { readBytes(zf!!, it, 4 * 1024 * 1024)?.toString(Charsets.UTF_8) }
 
-            // A MAML lockscreen we can hand over untouched: no MIUI-only commands, and the
-            // wallpaper it references must exist next to the manifest.
-            val bgSrc = manifest?.let {
-                Regex("<Wallpaper[^>]*src\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)
+            // Lock screen background: advance/bg*, then any lock-ish image, then the theme's lock wallpaper.
+            val imgs = entries.filter { isImage(it.name) }
+            val bgEntry = imgs.firstOrNull { it.name.substringAfterLast('/').startsWith("bg", true) }
+                ?: imgs.firstOrNull { it.name.contains("lock", true) || it.name.contains("keyguard", true) }
+                ?: imgs.firstOrNull { it.name.substringAfterLast('/').startsWith("bj", true) }
+            var bgBytes: ByteArray? = bgEntry?.let { readBytes(zf!!, it, 24 * 1024 * 1024) }
+            var bgExt = bgEntry?.let { ext(it.name) } ?: "jpg"
+            if (bgBytes == null && fallbackBg != null) {
+                bgBytes = fallbackBg.second
+                bgExt = ext(fallbackBg.first)
             }
-            val portable = zf != null && manifest != null && bgSrc != null &&
-                MIUI_ONLY.none { manifest.contains(it, true) } &&
-                (zf.getEntry("advance/$bgSrc") != null || zf.getEntry("advance/${bgSrc.substringAfterLast('/')}") != null)
-
-            val srcZip = zf
-            if (portable && srcZip != null && manifest != null) {
-                ZipOutputStream(out.outputStream().buffered()).use { zo ->
-                    for (e in srcZip.entries()) {
-                        if (e.isDirectory) continue
-                        if (e.name.equals("advance/manifest.xml", true)) continue
-                        if (e.name.equals("advance", true)) continue
-                        zo.putNextEntry(ZipEntry(e.name))
-                        srcZip.getInputStream(e).use { it.copyTo(zo) }
-                        zo.closeEntry()
-                    }
-                    putBytes(zo, "advance/manifest.xml", manifest.toByteArray(Charsets.UTF_8))
-                    for (r in ratiosFor(dw, dh)) {
-                        putBytes(zo, "advance/$r/manifest.xml", manifest.toByteArray(Charsets.UTF_8))
-                    }
-                }
-                notes += "• Khóa màn hình: giữ nguyên MAML gốc của theme (tương thích engine ColorOS)"
-                return true
-            }
-
-            // Generated ColorOS lock screen.
-            var bg = fallbackBg
-            if (bg == null && zf != null) {
-                for (n in listOf("advance/bg.jpg", "advance/bg.png", "advance/bg.jpeg")) {
-                    val e = zf.getEntry(n) ?: continue
-                    val b = readBytes(zf, e, 24 * 1024 * 1024) ?: continue
-                    bg = n to b
-                    break
-                }
-            }
-            if (bg == null) {
+            if (bgBytes == null) {
                 notes += "• Khóa màn hình: theme không có nền khóa — bỏ qua phần lockstyle"
                 return false
             }
-            val bgName = "bg.${ext(bg.first)}"
-            val m = lockscreenManifest(bgName, System.currentTimeMillis() / 1000)
+            val bgName = "bg.$bgExt"
+
+            val assets = entries.map { it.name.substringAfterLast('/') }.toSet()
+            val ported = manifest?.let { portMaml(it, bgName, assets) }
+            val finalManifest: String
+            val keepAssets: Boolean
+            if (ported != null) {
+                finalManifest = ported
+                keepAssets = true
+                notes += "• Khóa màn hình: giữ MAML của theme (đã kiểm tra cú pháp ColorOS, bổ sung Unlocker nếu thiếu)"
+            } else {
+                finalManifest = generatedLockscreen(manifest, bgName)
+                keepAssets = false
+                notes += "• Khóa màn hình: dựng bản ColorOS từ nền + đồng hồ của theme (MAML MIUI dùng thành phần engine OPPO không có)"
+            }
+
             ZipOutputStream(out.outputStream().buffered()).use { zo ->
-                putBytes(zo, "advance/$bgName", bg.second)
-                putBytes(zo, "advance/manifest.xml", m.toByteArray(Charsets.UTF_8))
+                putBytes(zo, "advance/", ByteArray(0))
+                if (keepAssets && zf != null) {
+                    for (e in entries) {
+                        val n = e.name.removePrefix(prefix)
+                        if (n.equals("manifest.xml", true)) continue
+                        if (n.contains("..")) continue
+                        val target = if (n.startsWith("advance/", true)) n else "advance/$n"
+                        if (target == "advance/$bgName") continue
+                        zo.putNextEntry(ZipEntry(target))
+                        zf.getInputStream(e).use { it.copyTo(zo, 1 shl 15) }
+                        zo.closeEntry()
+                    }
+                }
+                putBytes(zo, "advance/$bgName", bgBytes)
+                putBytes(zo, "advance/manifest.xml", finalManifest.toByteArray(Charsets.UTF_8))
                 for (r in ratiosFor(dw, dh)) {
-                    putBytes(zo, "advance/$r/manifest.xml", m.toByteArray(Charsets.UTF_8))
+                    putBytes(zo, "advance/$r/manifest.xml", finalManifest.toByteArray(Charsets.UTF_8))
                 }
             }
-            notes += "• Khóa màn hình: dựng bản ColorOS (nền theme + đồng hồ + kéo lên mở khóa) — MAML động của MIUI không chạy trên engine OPPO"
             return true
         } catch (t: Throwable) {
             notes += "• Khóa màn hình: lỗi khi dựng lockstyle (${t.message})"
@@ -361,42 +394,102 @@ object MtzToOppo {
         }
     }
 
-    internal fun ratiosFor(dw: Int, dh: Int): List<String> {
-        val g = gcd(maxOf(dw, dh), minOf(dw, dh))
-        val own = "${maxOf(dw, dh) / g}x${minOf(dw, dh) / g}"
-        return (listOf(own) + RATIOS).distinct()
+    /**
+     * Ports a MIUI lock screen manifest to ColorOS MAML. Returns null when the script uses
+     * MIUI-only pieces (providers, binder commands, v2 tags) or is not well-formed XML.
+     */
+    internal fun portMaml(manifest: String, bgName: String, assets: Set<String>): String? {
+        var s = manifest.trim()
+        if (!s.contains("<Lockscreen", true)) return null
+        if (MIUI_ONLY.any { s.contains(it, true) }) return null
+        if (s.contains("ContentProviderBinder", true)) return null
+        if (!ThemePatch.wellFormed(s)) return null
+
+        s = ensureRootAttr(s, "displayDesktop", "true")
+        s = ensureRootAttr(s, "screenWidth", "1080")
+
+        val wp = Regex("<Wallpaper\\b[^>]*>", RegexOption.IGNORE_CASE).find(s)
+        if (wp == null) {
+            val insert = "<Wallpaper x=\"#screen_width/2\" y=\"#screen_height/2\" alignV=\"center\" align=\"center\" " +
+                "w=\"#screen_width\" h=\"#screen_height+30\" src=\"$bgName\"/>"
+            val root = Regex("<Lockscreen\\b[^>]*>", RegexOption.IGNORE_CASE).find(s) ?: return null
+            s = s.substring(0, root.range.last + 1) + "\n\t" + insert + s.substring(root.range.last + 1)
+        } else {
+            val tagText = wp.value
+            val src = attr(tagText, "src")
+            val tagNew = when {
+                src == null -> tagText.replaceFirst(">", " src=\"$bgName\">")
+                src !in assets && src != bgName -> tagText.replaceFirst(src, bgName)
+                else -> tagText
+            }
+            if (tagNew != tagText) s = s.replaceFirst(tagText, tagNew)
+        }
+
+        // ColorOS unlocks through <Unlocker>; a Button + ExternCommand("unlock") is not enough.
+        if (!s.contains("<Unlocker", true)) {
+            val idx = s.lastIndexOf("</Lockscreen>")
+            if (idx < 0) return null
+            val unlock = "\t<Var name=\"unlock_pan\" expression=\"ifelse(ge(#touch_begin_y-#touch_y,200),1,0)\"/>\n" +
+                "\t<Unlocker name=\"unlocker\" alwaysShow=\"true\" bounceInitSpeed=\"2000\" bounceAccelation=\"1500\">\n" +
+                "\t\t<StartPoint x=\"#touch_begin_x\" y=\"#touch_begin_y\" w=\"1\" h=\"1\"><NormalState></NormalState></StartPoint>\n" +
+                "\t\t<EndPoint x=\"#touch_x\" y=\"ifelse(#unlock_pan,#touch_y,-100)\" w=\"1\" h=\"1\"></EndPoint>\n" +
+                "\t</Unlocker>\n"
+            s = s.substring(0, idx) + unlock + s.substring(idx)
+        }
+        return if (ThemePatch.wellFormed(s)) s else null
     }
 
-    private fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
+    private fun ensureRootAttr(xml: String, attr: String, value: String): String {
+        val m = Regex("<Lockscreen\\b[^>]*>", RegexOption.IGNORE_CASE).find(xml) ?: return xml
+        val tag = m.value
+        if (Regex("\\b$attr\\s*=").containsMatchIn(tag)) return xml
+        val newTag = if (tag.endsWith("/>")) tag.dropLast(2) + " $attr=\"$value\"/>"
+        else tag.dropLast(1) + " $attr=\"$value\">"
+        return xml.replaceFirst(tag, newTag)
+    }
 
-    /** ColorOS lock screen in the same dialect as the stock OPPO themes (see `lockscreen/lockstyle`). */
-    private fun lockscreenManifest(bgName: String, id: Long): String = """<?xml version="1.0" encoding="utf-8"?>
-<Lockscreen version="1" frameRate="60" displayDesktop="true" vibrate="false" screenWidth="1080" id="$id">
-  <Wallpaper src="$bgName"/>
-  <Var name="sw" expression="#screen_width"/>
-  <Var name="sh" expression="#screen_height"/>
-  <Var name="move" expression="#touch_begin_y-#touch_y"/>
-  <Var name="UnlockDown" expression="0"/>
-  <Var name="UnlockValue" const="true" expression="300"/>
-  <Text x="#sw/2" align="center" y="#sh-200-ifelse(gt(#move,1),#move,0)" color="#ffffff" size="30" alpha="220-(#move*0.5)" text="Kéo lên để mở khóa"/>
-  <Button w="#sw" h="#sh" visibility="eq(#noticeDown,0)">
-    <Triggers>
-      <Trigger action="down">
-        <VariableCommand name="UnlockDown" expression="1"/>
-      </Trigger>
-      <Trigger action="up">
-        <VariableCommand name="UnlockDown" expression="ge(#touch_begin_y-#touch_y,#UnlockValue)"/>
-        <ExternCommand command="unlock" condition="ge(#touch_begin_y-#touch_y,#UnlockValue)"/>
-      </Trigger>
-    </Triggers>
-  </Button>
-  <Group x="80" y="300">
-    <DateTime x="20" y="0" formatExp="ifelse(#time_format,'HH','hh')" size="140" color="#ffffff"/>
-    <DateTime x="20" y="150" format="mm" size="140" color="#ffffff"/>
-    <DateTime x="0" y="350" format="EEE, MMM d" size="40" color="#ffffff"/>
-  </Group>
-</Lockscreen>
-"""
+    private fun attr(tag: String, name: String): String? =
+        Regex("\\b$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1)
+
+    /**
+     * Clean ColorOS lock screen (wallpaper + the clock/date elements found in the MIUI script +
+     * swipe-up Unlocker) used when the MIUI script itself cannot run on OPPO's engine.
+     */
+    internal fun generatedLockscreen(manifest: String?, bgName: String): String {
+        val clocks = mutableListOf<String>()
+        if (manifest != null) {
+            val re = Regex("<DateTime\\b[^>]*/>", RegexOption.IGNORE_CASE)
+            for (m in re.findAll(manifest)) {
+                val tag = m.value
+                val format = attr(tag, "format") ?: continue
+                if (format.isBlank()) continue
+                val x = attr(tag, "x") ?: "#screen_width/2"
+                val y = attr(tag, "y") ?: continue
+                val size = attr(tag, "size") ?: "60"
+                val color = attr(tag, "color") ?: "#ffffff"
+                clocks += "<DateTime x=\"${esc(x)}\" y=\"${esc(y)}\" align=\"center\" alignV=\"center\" " +
+                    "size=\"${esc(size)}\" color=\"${esc(color)}\" format=\"${esc(format)}\" alpha=\"255\"/>"
+                if (clocks.size >= 4) break
+            }
+        }
+        if (clocks.isEmpty()) {
+            clocks += "<DateTime x=\"#screen_width/2\" y=\"420\" align=\"center\" alignV=\"center\" size=\"200\" color=\"#ffffff\" format=\"HH:mm\" alpha=\"255\"/>"
+            clocks += "<DateTime x=\"#screen_width/2\" y=\"640\" align=\"center\" alignV=\"center\" size=\"48\" color=\"#ffffff\" format=\"EEE, d MMMM\" alpha=\"220\"/>"
+        }
+        return buildString {
+            append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+            append("<Lockscreen displayDesktop=\"true\" frameRate=\"60\" screenWidth=\"1080\" showSysWallpaper=\"false\" version=\"1\">\n")
+            append("\t<Wallpaper x=\"#screen_width/2\" y=\"#screen_height/2\" alignV=\"center\" align=\"center\" w=\"#screen_width\" h=\"#screen_height+30\" src=\"$bgName\"/>\n")
+            append("\t<Var name=\"unlock_pan\" expression=\"ifelse(ge(#touch_begin_y-#touch_y,200),1,0)\"/>\n")
+            for (c in clocks) append("\t").append(c).append("\n")
+            append("\t<Text x=\"#screen_width/2\" y=\"#screen_height-180\" align=\"center\" alignV=\"center\" size=\"32\" color=\"#ccffffff\" format=\"Vuốt lên để mở khóa\"/>\n")
+            append("\t<Unlocker name=\"unlocker\" alwaysShow=\"true\" bounceInitSpeed=\"2000\" bounceAccelation=\"1500\">\n")
+            append("\t\t<StartPoint x=\"#touch_begin_x\" y=\"#touch_begin_y\" w=\"1\" h=\"1\"><NormalState></NormalState></StartPoint>\n")
+            append("\t\t<EndPoint x=\"#touch_x\" y=\"ifelse(#unlock_pan,#touch_y,-100)\" w=\"1\" h=\"1\"></EndPoint>\n")
+            append("\t</Unlocker>\n")
+            append("</Lockscreen>\n")
+        }
+    }
 
     internal fun themeInfoXml(
         title: String, author: String, desc: String, uuid: String, editorVersion: String,
@@ -409,11 +502,11 @@ object MtzToOppo {
         append("  <Description>").append(esc(desc)).append("</Description>\n")
         append("  <EditorVersion>").append(esc(editorVersion)).append("</EditorVersion>\n")
         append("  <LastModifyTime>").append(now).append("</LastModifyTime>\n")
-        append("  <IsGlobalTheme>0</IsGlobalTheme>\n")
+        append("  <IsGlobalTheme>1</IsGlobalTheme>\n")
         append("  <UUID>").append(uuid).append("</UUID>\n")
         append("  <PackageName>").append(uuid).append("</PackageName>\n")
         append("  <StandardVersion>1</StandardVersion>\n")
-        append("  <VersionName>1</VersionName>\n")
+        append("  <VersionName>1.0.0</VersionName>\n")
         append("  <VersionCode>1</VersionCode>\n")
         append("  <disableLockPictorial>1</disableLockPictorial>\n")
         append("  <enableLauncherApplyEffect>1</enableLauncherApplyEffect>\n")
@@ -421,10 +514,22 @@ object MtzToOppo {
         for (m in modules) append("    <package name=\"").append(m).append("\" version=\"001\"/>\n")
         append("  </packageInfo>\n")
         append("  <resolutionInfo>\n")
-        append("    <resolution>").append(maxOf(dw, dh)).append("*").append(minOf(dw, dh)).append("</resolution>\n")
+        val resolutions = listOf(
+            "${maxOf(dw, dh)}*${minOf(dw, dh)}", "1920*1080", "960*540"
+        ).distinct()
+        for (r in resolutions) append("    <resolution>").append(r).append("</resolution>\n")
         append("  </resolutionInfo>\n")
+        append("  <AutoGenerate>0</AutoGenerate>\n")
         append("</OplusSmartPhoneThemeInfo>\n")
     }
+
+    internal fun ratiosFor(dw: Int, dh: Int): List<String> {
+        val g = gcd(maxOf(dw, dh), minOf(dw, dh))
+        val own = "${maxOf(dw, dh) / g}x${minOf(dw, dh) / g}"
+        return (listOf(own) + RATIOS).distinct()
+    }
+
+    private fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 
     // ---------------------------------------------------------------- helpers
 

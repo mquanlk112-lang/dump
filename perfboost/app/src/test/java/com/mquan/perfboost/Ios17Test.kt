@@ -8,12 +8,13 @@ class Ios17Test {
     @Test
     fun lockManifestHasBigClockAndUnlock() {
         val m = Ios17.lockManifest(1234L)
-        assertTrue(m.contains("<Lockscreen"))
-        assertTrue(m.contains("<Wallpaper src=\"bg.jpg\"/>"))
+        assertTrue(m.contains("<Lockscreen displayDesktop=\"true\""))
+        assertTrue(m.contains("src=\"bg.jpg\""))
         assertTrue(m.contains("format=\"HH:mm\""))
         assertTrue(m.contains("size=\"230\""))
-        assertTrue(m.contains("ExternCommand command=\"unlock\""))
+        assertTrue(m.contains("<Unlocker"))
         assertTrue(m.contains("Vuốt lên để mở khóa"))
+        assertTrue(ThemePatch.wellFormed(m))
     }
 
     @Test
@@ -24,6 +25,8 @@ class Ios17Test {
             modules, 2400, 1080, "2026-01-01 00:00:00"
         )
         assertTrue(xml.contains("<Summary>iOS 17</Summary>"))
+        assertTrue(xml.contains("<IsGlobalTheme>1</IsGlobalTheme>"))
+        assertTrue(xml.contains("<AutoGenerate>0</AutoGenerate>"))
         assertTrue(xml.contains("<resolution>2400*1080</resolution>"))
         for (m in modules) assertTrue(xml.contains("<package name=\"$m\""))
     }

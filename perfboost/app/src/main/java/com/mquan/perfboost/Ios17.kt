@@ -236,6 +236,7 @@ object Ios17 {
         val pm = ctx.packageManager
         var count = 0
         val seen = HashSet<String>()
+        val apps = StringBuilder()
         ZipOutputStream(out.outputStream().buffered()).use { zo ->
             for (ri in launcherInfos(ctx)) {
                 val ai = ri.activityInfo ?: continue
@@ -255,7 +256,12 @@ object Ios17 {
                 bmp.compress(Bitmap.CompressFormat.PNG, 100, bytes)
                 bmp.recycle()
                 put(zo, "res/drawable-xxhdpi/$pkg.png", bytes.toByteArray())
+                apps.append("  <icon name=\"").append(pkg).append(".png\" package=\"").append(pkg).append("\"/>\n")
                 count++
+            }
+            if (count > 0) {
+                val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<iconinfo>\n$apps</iconinfo>\n"
+                put(zo, "allApps.xml", xml.toByteArray(Charsets.UTF_8))
             }
         }
         if (count == 0) out.delete()
@@ -264,29 +270,19 @@ object Ios17 {
 
     // ---------------------------------------------------------------- ColorOS .theme
 
-    /** ColorOS MAML lock screen styled like iOS 17: date, big clock, slide up to unlock. */
+    /** ColorOS MAML lock screen styled like iOS 17: date, big clock, swipe up to unlock. */
+    @Suppress("UNUSED_PARAMETER")
     internal fun lockManifest(id: Long): String = """<?xml version="1.0" encoding="utf-8"?>
-<Lockscreen version="1" frameRate="60" displayDesktop="true" vibrate="false" screenWidth="1080" id="$id">
-  <Wallpaper src="bg.jpg"/>
-  <Var name="sw" expression="#screen_width"/>
-  <Var name="sh" expression="#screen_height"/>
-  <Var name="move" expression="#touch_begin_y-#touch_y"/>
-  <Var name="UnlockDown" expression="0"/>
-  <Var name="UnlockValue" const="true" expression="300"/>
-  <DateTime x="#sw/2" align="center" y="#sh*14/100" format="EEE, d MMMM" size="40" color="#FFFFFF" alpha="235"/>
-  <DateTime x="#sw/2" align="center" y="#sh*18/100" format="HH:mm" size="230" color="#FFFFFF"/>
-  <Text x="#sw/2" align="center" y="#sh-190-ifelse(gt(#move,1),#move,0)" color="#ffffff" size="30" alpha="220-(#move*0.5)" text="Vuốt lên để mở khóa"/>
-  <Button w="#sw" h="#sh" visibility="eq(#noticeDown,0)">
-    <Triggers>
-      <Trigger action="down">
-        <VariableCommand name="UnlockDown" expression="1"/>
-      </Trigger>
-      <Trigger action="up">
-        <VariableCommand name="UnlockDown" expression="ge(#touch_begin_y-#touch_y,#UnlockValue)"/>
-        <ExternCommand command="unlock" condition="ge(#touch_begin_y-#touch_y,#UnlockValue)"/>
-      </Trigger>
-    </Triggers>
-  </Button>
+<Lockscreen displayDesktop="true" frameRate="60" screenWidth="1080" showSysWallpaper="false" version="1">
+	<Wallpaper x="#screen_width/2" y="#screen_height/2" alignV="center" align="center" w="#screen_width" h="#screen_height+30" src="bg.jpg"/>
+	<Var name="unlock_pan" expression="ifelse(ge(#touch_begin_y-#touch_y,200),1,0)"/>
+	<DateTime x="#screen_width/2" y="330" align="center" alignV="center" size="44" color="#ffffff" format="EEEE, d MMMM" alpha="235"/>
+	<DateTime x="#screen_width/2" y="390" align="center" alignV="center" size="230" color="#ffffff" format="HH:mm" alpha="255"/>
+	<Text x="#screen_width/2" y="#screen_height-190" align="center" alignV="center" size="32" color="#ccffffff" format="Vuốt lên để mở khóa"/>
+	<Unlocker name="unlocker" alwaysShow="true" bounceInitSpeed="2000" bounceAccelation="1500">
+		<StartPoint x="#touch_begin_x" y="#touch_begin_y" w="1" h="1"><NormalState></NormalState></StartPoint>
+		<EndPoint x="#touch_x" y="ifelse(#unlock_pan,#touch_y,-100)" w="1" h="1"></EndPoint>
+	</Unlocker>
 </Lockscreen>
 """
 
@@ -298,7 +294,7 @@ object Ios17 {
         val shortSide = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val res = "${longSide}x${shortSide}"
         val editor = Shell.runLocal(arrayOf("getprop", "ro.oplus.theme.version"), 3000)
-            .out.trim().ifBlank { "16000" }
+            .out.trim().ifBlank { "17000" }
         val dir = File(ctx.filesDir, "ios17").apply { mkdirs() }
         val work = File(dir, "build").apply {
             deleteRecursively()
@@ -370,11 +366,16 @@ object Ios17 {
             }
             put(zo, "wallpaper", wallZip.toByteArray())
             if (iconCount > 0) addFile(zo, "icons", iconsZip)
+            put(zo, "lockscreen/", ByteArray(0))
             addFile(zo, "lockscreen/lockstyle", lockZip)
+            put(zo, "picture/", ByteArray(0))
+            put(zo, "picture/res/", ByteArray(0))
+            put(zo, "picture/res/drawable-xxhdpi-$res/", ByteArray(0))
+            put(zo, "picture/res/drawable-xxhdpi/", ByteArray(0))
             put(zo, "picture/res/drawable-xxhdpi-$res/preview_lock.png", lockPng)
             put(zo, "picture/res/drawable-xxhdpi/preview_lock.png", lockPng)
-            put(zo, "picture/res/drawable-xxhdpi-$res/preview_launcher.png", homePng)
-            put(zo, "picture/res/drawable-xxhdpi/preview_launcher.png", homePng)
+            put(zo, "picture/res/drawable-xxhdpi-$res/preview_menu.png", homePng)
+            put(zo, "picture/res/drawable-xxhdpi/preview_menu.png", homePng)
             put(zo, "picture/res/drawable-xxhdpi-$res/thumbnail.png", lockPng)
             put(zo, "picture/res/drawable-xxhdpi/thumbnail.png", lockPng)
         }

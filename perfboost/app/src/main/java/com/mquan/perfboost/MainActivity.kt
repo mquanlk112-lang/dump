@@ -582,8 +582,8 @@ fun BoostScreen() {
                 onApplyTheme = { t -> run { OppoTheme.openInThemeStore(ctx, t) } },
                 onApplyNow = { t ->
                     run {
-                        val useShell = Shell.shizukuAlive() && Shell.shizukuGranted()
-                        OppoTheme.applyFull(ctx, t, asRoot = !useShell)
+                        // root first (can unfreeze ColorOS's applyTheme cgroup), Shizuku as fallback
+                        OppoTheme.applyFull(ctx, t, asRoot = Shell.rootAvailable())
                     }
                 },
                 canApply = root || shizukuOk,
@@ -1171,8 +1171,9 @@ private fun OppoThemeCard(
             Text(
                 "Theme OPPO (.theme) làm riêng cho ColorOS — hoặc file .mtz của Xiaomi: app tự chuyển " +
                     "sang .theme OPPO (hình nền, khóa màn hình, icon, ảnh xem trước). " +
-                    "\"Áp dụng ngay\" (cần Root hoặc Shizuku) gửi thẳng theme cho Theme Store để ColorOS " +
-                    "nạp cả khóa màn hình, status bar, launcher; không có quyền thì dùng \"Mở Theme Store\".",
+                    "\"Áp dụng ngay\" (cần Root hoặc Shizuku) sửa themeInfo cho khớp máy (EditorVersion, UUID mới, " +
+                    "khai báo đủ module) rồi gửi thẳng cho ThemeApplyService của Theme Store — đúng đường mà " +
+                    "Theme Store dùng khi bấm Áp dụng — sau đó đặt nốt hình nền khóa. Không có quyền thì dùng \"Mở Theme Store\".",
                 color = c.sub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp

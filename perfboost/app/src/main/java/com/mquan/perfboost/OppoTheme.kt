@@ -3,7 +3,6 @@ package com.mquan.perfboost
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -56,9 +55,6 @@ object OppoTheme {
     private const val PREFS = "perfboost"
     private const val KEY = "oppo_themes"
 
-    private const val ACTION_PREVIEW = "com.oplus.themestore.action.PREVIEW_THEME"
-    private const val ACTION_PREVIEW_OLD = "oppo.intent.action.OPPO_PREVIEW_THEME"
-    private const val DETAIL_ACTIVITY = "com.nearme.themespace.activities.ThemeDetailActivity"
     private val STORE_PACKAGES = listOf("com.heytap.themestore", "com.nearme.themestore", "com.oplus.themestore")
 
     // ---------------------------------------------------------------- storage
@@ -170,7 +166,7 @@ object OppoTheme {
         }
         logs += "• " + if (has.isEmpty()) "chỉ có thành phần hệ thống (status bar, launcher, widget...)"
         else has.joinToString(", ")
-        logs += "• Áp dụng cả theme: bấm \"Áp dụng ngay\" (Root/Shizuku) hoặc \"Mở Theme Store\" rồi chọn Dùng thử / Áp dụng."
+        logs += "• Áp dụng: bấm \"Áp dụng ngay\" (Root/Shizuku — tự sửa EditorVersion/UUID/module rồi gửi ThemeApplyService) hoặc \"Mở Theme Store\" → Nhập → 我的 → 主题 → Áp dụng."
         return logs
     }
 
@@ -210,7 +206,7 @@ object OppoTheme {
             // ---- previews (picture/res/drawable-*): pick the folder matching this screen
             val pics = entries.filter { it.name.startsWith("picture/", true) && isImageName(it.name) }
             val previews = mutableListOf<String>()
-            val wanted = listOf("preview_lock", "preview_launcher", "preview_home", "preview_menu", "preview_set", "thumbnail")
+            val wanted = listOf("preview_lock", "preview_launcher", "preview_home", "preview_menu", "preview_play", "preview_third", "preview_set", "thumbnail")
             for (key in wanted) {
                 val hit = pics.filter { it.name.substringAfterLast('/').startsWith(key, true) }
                     .minByOrNull { resScore(it.name, dw, dh) } ?: continue
@@ -454,9 +450,9 @@ object OppoTheme {
     // ---------------------------------------------------------------- actions
 
     /**
-     * Hands the `.theme` file to ColorOS's Theme Store: the store shows its own preview page
-     * with the "Dùng thử" (trial) / "Áp dụng" button, which is the only way to apply the
-     * lockscreen script, status bar, launcher and system UI parts of an OPPO theme.
+     * Hands the `.theme` to ColorOS's Theme Store the way local themes are imported on
+     * ColorOS 16/17: the file is saved to `Download/PerfBoost/<name>.theme` and opened with
+     * `ACTION_VIEW`, so the store registers it under "我的 → 主题" where the user taps 应用.
      */
     fun openInThemeStore(ctx: Context, theme: Theme): List<String> {
         val out = mutableListOf<String>()
@@ -465,78 +461,35 @@ object OppoTheme {
 
         val name = Wallpapers.safeName(theme.title) + ".theme"
         val uri = Wallpapers.saveToDownloads(ctx, src, name, "application/octet-stream")
-        val publicPath = File(
-            File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOWNLOADS),
-            "PerfBoost/$name"
-        ).absolutePath
+            ?: return listOf("✗ Không lưu được file vào Download/PerfBoost")
 
-        val extras = android.os.Bundle().apply {
-            putString("themePath", publicPath)
-            putString("theme_path", publicPath)
-            putString("filePath", publicPath)
-            putString("path", publicPath)
-            putString("zipPath", publicPath)
-            putString("themeName", theme.title)
-            putString("themeId", theme.uuid)
-            if (uri != null) {
-                putParcelable(Intent.EXTRA_STREAM, uri)
-                putString(Intent.EXTRA_TEXT, uri.toString())
-            }
-        }
+        val base = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/octet-stream")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        // 1) Theme Store's own "preview theme" activity, exported for the file manager.
         for (pkg in STORE_PACKAGES) {
-            for (action in listOf(ACTION_PREVIEW, ACTION_PREVIEW_OLD)) {
-                val i = Intent(action).setPackage(pkg)
-                i.putExtras(extras)
-                if (start(ctx, i)) {
-                    out += "✓ Đã mở Theme Store — bấm Dùng thử / Áp dụng để dùng cả theme"
-                    return out
-                }
-            }
-        }
-
-        // 2) Same activity by explicit component, with the content URI as data.
-        for (pkg in STORE_PACKAGES) {
-            val i = Intent(ACTION_PREVIEW).setClassName(pkg, DETAIL_ACTIVITY)
-            i.putExtras(extras)
-            if (uri != null) i.setDataAndType(uri, "application/octet-stream")
-            if (start(ctx, i)) {
-                out += "✓ Đã mở Theme Store — bấm Dùng thử / Áp dụng để dùng cả theme"
+            if (start(ctx, Intent(base).setPackage(pkg))) {
+                out += "✓ Đã mở Theme Store với file .theme — chọn Nhập / Áp dụng"
+                out += "  (hoặc Theme Store → 我的 → 主题 → chạm theme → Áp dụng)"
                 return out
             }
         }
-
-        // 3) Generic "open with" on the exported file.
-        if (uri != null) {
-            for (mime in listOf("application/octet-stream", "*/*")) {
-                for (pkg in STORE_PACKAGES) {
-                    val i = Intent(Intent.ACTION_VIEW).setPackage(pkg).setDataAndType(uri, mime)
-                    if (start(ctx, i)) {
-                        out += "✓ Đã gửi file .theme sang Theme Store"
-                        return out
-                    }
-                }
-            }
-            val chooser = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "*/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            if (start(ctx, Intent.createChooser(chooser, "Mở .theme bằng Theme Store"))) {
-                out += "✓ Đã mở hộp thoại chọn ứng dụng — chọn Theme Store (主题商店)"
-                return out
-            }
+        val chooser = Intent.createChooser(base, "Mở .theme bằng Theme Store")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (start(ctx, chooser)) {
+            out += "✓ Đã mở hộp thoại chọn ứng dụng — chọn Theme Store (主题商店)"
+            out += "  rồi vào 我的 → 主题 → chạm theme → Áp dụng"
+            return out
         }
-
         out += "• Không gọi được Theme Store trực tiếp. File đã lưu ở Download/PerfBoost/$name"
-        out += "  Mở File Manager → Download/PerfBoost → chạm file .theme → chọn Theme Store → Dùng thử"
+        out += "  Mở File Manager → Download/PerfBoost → chạm file .theme → chọn Theme Store → Nhập → 我的 → 主题 → Áp dụng"
         return out
     }
 
     private fun start(ctx: Context, intent: Intent): Boolean = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (intent.resolveActivity(ctx.packageManager) == null) false else {
-            ctx.startActivity(intent)
-            true
-        }
+        ctx.startActivity(intent)
+        true
     } catch (t: Throwable) {
         false
     }

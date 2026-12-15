@@ -77,11 +77,13 @@ class MtzToOppoTest {
         assertEquals("Neon Night", res.title)
         assertEquals(listOf("icons", "lockscreen", "picture", "wallpaper"), res.modules)
         assertEquals(32, res.uuid.length)
-        assertTrue(logs.any { it.contains("MAML động của MIUI") })
+        assertTrue(logs.any { it.contains("engine OPPO không có") })
 
         ZipFile(res.file).use { z ->
             val info = entry(z, "themeInfo.xml")!!.toString(Charsets.UTF_8)
             assertTrue(info.contains("<EditorVersion>16000</EditorVersion>"))
+            assertTrue(info.contains("<IsGlobalTheme>1</IsGlobalTheme>"))
+            assertTrue(info.contains("<AutoGenerate>0</AutoGenerate>"))
             assertTrue(info.contains("<UUID>${res.uuid}</UUID>"))
             assertTrue(info.contains("<Author>Tester</Author>"))
             assertTrue(info.contains("<package name=\"wallpaper\" version=\"001\"/>"))
@@ -106,6 +108,9 @@ class MtzToOppoTest {
                 assertNotNull(entry(ic, "res/drawable-xxhdpi/com.android.chrome.png"))
                 assertNotNull(entry(ic, "res/drawable-xxhdpi/com.foo.bar.png"))
                 assertNull(entry(ic, ".DS_Store"))
+                val apps = entry(ic, "allApps.xml")!!.toString(Charsets.UTF_8)
+                assertTrue(apps.contains("<icon name=\"com.android.chrome.png\" package=\"com.android.chrome\"/>"))
+                assertTrue(apps.contains("<icon name=\"com.foo.bar.png\" package=\"com.foo.bar\"/>"))
             }
 
             // lockscreen: MIUI binder script replaced by a ColorOS lock screen on the lock wallpaper
@@ -113,18 +118,19 @@ class MtzToOppoTest {
             z.getInputStream(z.getEntry("lockscreen/lockstyle")).use { ins -> lsFile.outputStream().use { ins.copyTo(it) } }
             ZipFile(lsFile).use { lz ->
                 val m = entry(lz, "advance/manifest.xml")!!.toString(Charsets.UTF_8)
-                assertTrue(m.contains("<Lockscreen version=\"1\""))
-                assertTrue(m.contains("<Wallpaper src=\"bg.jpg\"/>"))
+                assertTrue(m.contains("<Lockscreen displayDesktop=\"true\""))
+                assertTrue(m.contains("src=\"bg.jpg\""))
+                assertTrue(m.contains("<Unlocker"))
                 assertTrue(!m.contains("BinderCommand"))
-                assertEquals("LOCKBG2", entry(lz, "advance/bg.jpg")?.toString(Charsets.UTF_8))
+                assertEquals("LOCKBG", entry(lz, "advance/bg.jpg")?.toString(Charsets.UTF_8))
                 assertNotNull(entry(lz, "advance/20x9/manifest.xml"))
                 assertNotNull(entry(lz, "advance/16x9/manifest.xml"))
             }
 
             // previews: mapped by category, clock preview ignored, jpeg bytes stored as .png
             assertEquals("P1", entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_lock.png")?.toString(Charsets.UTF_8))
-            assertEquals("P2", entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_launcher.png")?.toString(Charsets.UTF_8))
-            assertEquals("P3", entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_menu.png")?.toString(Charsets.UTF_8))
+            assertEquals("P2", entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_menu.png")?.toString(Charsets.UTF_8))
+            assertEquals("P3", entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_third.png")?.toString(Charsets.UTF_8))
             assertNull(entry(z, "picture/res/drawable-xxhdpi-2400x1080/preview_clock.png"))
         }
 
@@ -164,7 +170,7 @@ class MtzToOppoTest {
         val logs = mutableListOf<String>()
         val res = MtzToOppo.convert(src, out, 1080, 2400, "16000", logs)
         assertNotNull(logs.toString(), res)
-        assertTrue(logs.any { it.contains("giữ nguyên MAML") })
+        assertTrue(logs.any { it.contains("giữ MAML của theme") })
 
         ZipFile(res!!.file).use { z ->
             val lsFile = File(out, "ls2.zip")
@@ -177,6 +183,31 @@ class MtzToOppoTest {
                 assertNotNull(entry(lz, "advance/bg.jpg"))
             }
         }
+    }
+
+    @Test
+    fun portMamlAddsSrcAndUnlockerOrBailsOut() {
+        val assets = setOf("bg.jpg", "bj.png")
+        val simple = "<Lockscreen version=\"1\" screenWidth=\"1080\">" +
+            "<Wallpaper name=\"wp\" x=\"0\" y=\"0\"></Wallpaper>" +
+            "<DateTime x=\"800\" y=\"1356\" color=\"#000000\" size=\"200\" align=\"center\" format=\"H:mm\"/>" +
+            "</Lockscreen>"
+        val ported = MtzToOppo.portMaml(simple, "bg.jpg", assets)
+        assertNotNull(ported)
+        assertTrue(ported!!.contains("src=\"bg.jpg\""))
+        assertTrue(ported.contains("displayDesktop=\"true\""))
+        assertTrue(ported.contains("<Unlocker"))
+        assertTrue(ported.contains("format=\"H:mm\""))
+
+        val withProvider = "<Lockscreen version=\"1\"><VariableBinders><ContentProviderBinder name=\"weather\"/></VariableBinders>" +
+            "<Wallpaper src=\"bg.jpg\"/></Lockscreen>"
+        assertNull(MtzToOppo.portMaml(withProvider, "bg.jpg", assets))
+
+        val gen = MtzToOppo.generatedLockscreen(simple, "bg.jpg")
+        assertTrue(gen.contains("<Unlocker"))
+        assertTrue(gen.contains("format=\"H:mm\""))
+        assertTrue(gen.contains("size=\"200\""))
+        assertTrue(ThemePatch.wellFormed(gen))
     }
 
     @Test
