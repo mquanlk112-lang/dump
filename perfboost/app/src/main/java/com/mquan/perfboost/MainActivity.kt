@@ -623,6 +623,14 @@ fun BoostScreen() {
             title = { Text("Đặt hình nền", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
+                    if (theme.liveDay != null) {
+                        TextButton(onClick = {
+                            wallpaperFor = null
+                            run { LiveWallpaper.set(ctx, theme) }
+                        }) {
+                            Text("Hình nền động (day/night + dock như gốc)", color = c.accent, fontSize = 15.sp)
+                        }
+                    }
                     listOf("Màn hình chính" to 1, "Màn hình khóa" to 2, "Cả hai" to 0).forEach { (label, target) ->
                         TextButton(onClick = {
                             wallpaperFor = null
@@ -632,7 +640,7 @@ fun BoostScreen() {
                         }
                     }
                     Text(
-                        "ColorOS có ROM chặn đặt màn hình khóa trực tiếp — khi đó dùng dòng dưới.",
+                        "Hình nền động cần ColorOS cho chọn WallpaperService của app (nếu không thấy, mở Cài đặt > Hình nền > Hình nền động > PerfBoost). ColorOS có ROM chặn đặt màn hình khóa trực tiếp — khi đó dùng dòng dưới.",
                         color = c.sub,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
@@ -959,6 +967,7 @@ private fun MiuiThemeCard(
             Text(
                 "Theme Xiaomi/HyperOS: file .mtz hoặc bản sao lưu Theme Manager (.zip/.bak). " +
                     "Trên ColorOS dùng được: hình nền (đặt trực tiếp hoặc qua trình đặt hình nền của máy), " +
+                    "hình nền động (day/night + dock kính mờ chạy bằng WallpaperService của app), " +
                     "font (cần root — app tạo module Magisk/KernelSU), icon pack (xuất .zip). " +
                     "Khóa màn hình MAML, status bar, widget chỉ chạy trên HyperOS.",
                 color = c.sub,

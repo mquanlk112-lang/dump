@@ -44,7 +44,10 @@ object MiuiTheme {
         val font: String?,
         val icons: String?,
         val codes: List<String>,
-        val size: Long
+        val size: Long,
+        val liveDay: String? = null,
+        val liveNight: String? = null,
+        val dock: Boolean = false
     )
 
     private const val PREFS = "perfboost"
@@ -83,7 +86,10 @@ object MiuiTheme {
             font = o.optString("font").takeIf { it.isNotBlank() && File(it).exists() },
             icons = o.optString("icons").takeIf { it.isNotBlank() && File(it).exists() },
             codes = o.optJSONArray("codes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
-            size = o.optLong("size")
+            size = o.optLong("size"),
+            liveDay = o.optString("liveDay").takeIf { it.isNotBlank() && File(it).exists() },
+            liveNight = o.optString("liveNight").takeIf { it.isNotBlank() && File(it).exists() },
+            dock = o.optBoolean("dock")
         )
     }
 
@@ -104,6 +110,9 @@ object MiuiTheme {
                     .put("icons", t.icons ?: "")
                     .put("codes", JSONArray(t.codes))
                     .put("size", t.size)
+                    .put("liveDay", t.liveDay ?: "")
+                    .put("liveNight", t.liveNight ?: "")
+                    .put("dock", t.dock)
             )
         }
         ctx.getSharedPreferences(PREFS, 0).edit().putString(KEY, arr.toString()).apply()
@@ -354,7 +363,8 @@ object MiuiTheme {
         for (meta in picked) {
             val id = meta.optString("localId")
             val dir = themeDir[id] ?: continue
-            val wallpaper = postWallpaper(dir)
+            val live = postLive(dir)
+            val wallpaper = postWallpaper(dir, live.day)
             val font = postFont(dir)
             val icons = postIcons(dir)
             val previews = File(dir, "previews").listFiles()
@@ -375,7 +385,10 @@ object MiuiTheme {
                 font = font,
                 icons = icons,
                 codes = subsOf(meta).map { it.first }.distinct(),
-                size = meta.optLong("size")
+                size = meta.optLong("size"),
+                liveDay = live.day,
+                liveNight = live.night,
+                dock = live.dock
             )
         }
 
@@ -433,7 +446,48 @@ object MiuiTheme {
         return b[0].toInt() == 'P'.code && b[1].toInt() == 'K'.code
     }
 
-    private fun postWallpaper(dir: File): String? {
+    internal data class Live(val day: String?, val night: String?, val dock: Boolean)
+
+    /** Pulls the day / night pictures and the glass-dock flag out of a MIUI miwallpaper archive. */
+    private fun postLive(dir: File): Live {
+        val raw = File(dir, "raw_miwallpaper.bin")
+        if (!raw.exists()) return Live(null, null, false)
+        var day: File? = null
+        var night: File? = null
+        var dock = false
+        if (isZip(raw)) {
+            try {
+                ZipFile(raw).use { zip ->
+                    for (e in zip.entries()) {
+                        if (e.isDirectory) continue
+                        val n = e.name.lowercase()
+                        when {
+                            n.endsWith(".xml") -> {
+                                val s = zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) }
+                                if (s.contains("blur=", true) && s.contains("cornerRadius", true)) dock = true
+                            }
+                            n.endsWith(".jpg") || n.endsWith(".png") || n.endsWith(".webp") -> {
+                                val isNight = n.contains("night")
+                                if ((isNight && night == null) || (!isNight && day == null)) {
+                                    val ext = n.substringAfterLast('.')
+                                    val out = File(dir, if (isNight) "live_night.$ext" else "live_day.$ext")
+                                    zip.getInputStream(e).use { ins -> out.outputStream().use { ins.copyTo(it) } }
+                                    if (isNight) night = out else day = out
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+            }
+        }
+        raw.delete()
+        if (day == null && night != null) day = night
+        if (night == null && day != null) night = day
+        return Live(day?.absolutePath, night?.absolutePath, dock)
+    }
+
+    private fun postWallpaper(dir: File, liveDay: String?): String? {
         val raw = File(dir, "raw_wallpaper.bin")
         var out: File? = null
         if (raw.exists()) {
@@ -445,16 +499,7 @@ object MiuiTheme {
             }
             raw.delete()
         }
-        if (out == null) {
-            val live = File(dir, "raw_miwallpaper.bin")
-            if (live.exists()) {
-                if (isZip(live)) out = extractFirstImage(live, dir, "wallpaper_live")
-                live.delete()
-            }
-        } else {
-            File(dir, "raw_miwallpaper.bin").delete()
-        }
-        return out?.absolutePath
+        return out?.absolutePath ?: liveDay
     }
 
     private fun extractFirstImage(zipFile: File, dir: File, base: String): File? {
@@ -534,6 +579,8 @@ object MiuiTheme {
             var wallpaper: File? = null
             var font: File? = null
             var icons: File? = null
+            var liveDay: File? = null
+            var liveNight: File? = null
             val previews = mutableListOf<String>()
             var total = 0L
 
@@ -557,6 +604,15 @@ object MiuiTheme {
                             val out = File(dir, "wallpaper.${if (base.endsWith(".png")) "png" else "jpg"}")
                             z.getInputStream(e).use { ins -> out.outputStream().use { ins.copyTo(it) } }
                             wallpaper = out
+                        }
+                    }
+                    (low.startsWith("miwallpaper/") || low.startsWith("livewallpaper/")) &&
+                        (base.endsWith(".jpg") || base.endsWith(".png")) -> {
+                        val isNight = base.contains("night")
+                        if ((isNight && liveNight == null) || (!isNight && liveDay == null)) {
+                            val out = File(dir, if (isNight) "live_night.${base.substringAfterLast('.')}" else "live_day.${base.substringAfterLast('.')}")
+                            z.getInputStream(e).use { ins -> out.outputStream().use { ins.copyTo(it) } }
+                            if (isNight) liveNight = out else liveDay = out
                         }
                     }
                     (low.startsWith("fonts/") || low.startsWith("font/")) && (base.endsWith(".ttf") || base.endsWith(".otf") || base.endsWith(".ttc")) -> {
@@ -594,7 +650,10 @@ object MiuiTheme {
                 font = font?.absolutePath,
                 icons = icons?.absolutePath,
                 codes = codes,
-                size = total
+                size = total,
+                liveDay = liveDay?.absolutePath,
+                liveNight = (liveNight ?: liveDay)?.absolutePath,
+                dock = false
             )
             saveAll(ctx, listOf(theme))
             logs += "✓ Đã nhập theme .mtz: $title${if (author.isNotBlank()) " — $author" else ""}"

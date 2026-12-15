@@ -42,6 +42,12 @@ class MiuiThemeTest {
         assertNotNull(main.wallpaper)
         assertNotNull(main.icons)
         assertTrue(File(main.wallpaper!!).length() > 100_000)
+        println("LIVE day=${main.liveDay} night=${main.liveNight} dock=${main.dock}")
+        assertNotNull(main.liveDay)
+        assertNotNull(main.liveNight)
+        assertTrue(File(main.liveDay!!).length() > 100_000)
+        assertTrue(File(main.liveNight!!).length() > 100_000)
+        assertTrue(main.dock)
 
         val fontTheme = themes.first { it.title.contains("兰亭") }
         assertNotNull(fontTheme.font)
