@@ -133,8 +133,14 @@ object ThemeEngine {
             return OppoTheme.importTheme(ctx, file)
         }
 
-        // Xiaomi theme package
-        if ("description.xml" in names) return MiuiTheme.importMtz(ctx, file)
+        // Xiaomi theme package: read it as a Xiaomi theme *and* convert it into a ColorOS
+        // theme (.theme) so its wallpaper / lock screen / icons can be applied like a native
+        // OPPO theme.
+        if ("description.xml" in names) {
+            val logs = MiuiTheme.importMtz(ctx, file).toMutableList()
+            logs += MtzToOppo.convertAndImport(ctx, file)
+            return logs
+        }
 
         // Xiaomi Theme Manager backup inside a zip (what the Theme Manager "backup" share produces)
         val bak = names.firstOrNull { it.endsWith(".bak", true) || it.endsWith(".bak.bak", true) }

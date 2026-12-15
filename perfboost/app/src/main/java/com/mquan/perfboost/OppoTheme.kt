@@ -139,7 +139,7 @@ object OppoTheme {
 
     // ---------------------------------------------------------------- import
 
-    fun importTheme(ctx: Context, file: File): List<String> {
+    fun importTheme(ctx: Context, file: File, source: String = "OPPO .theme"): List<String> {
         val dm = ctx.resources.displayMetrics
         val dw = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val dh = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
@@ -155,7 +155,7 @@ object OppoTheme {
             return listOf("✗ Không sao chép được file .theme: ${t.message}")
         }
 
-        val theme = extract(stored, dir, dw, dh, logs) ?: return logs
+        val theme = extract(stored, dir, dw, dh, logs, source) ?: return logs
         saveAll(ctx, listOf(theme))
 
         logs += "✓ Đã nhập theme OPPO: ${theme.title}" +
@@ -170,12 +170,16 @@ object OppoTheme {
         }
         logs += "• " + if (has.isEmpty()) "chỉ có thành phần hệ thống (status bar, launcher, widget...)"
         else has.joinToString(", ")
-        logs += "• Áp dụng cả theme: bấm \"Mở Theme Store\" rồi chọn Dùng thử / Áp dụng trong Theme Store."
+        logs += "• Áp dụng cả theme: bấm \"Áp dụng ngay\" (Root/Shizuku) hoặc \"Mở Theme Store\" rồi chọn Dùng thử / Áp dụng."
         return logs
     }
 
+    /** Applies the whole `.theme` through ColorOS's ThemeApplyService (needs root or Shizuku). */
+    fun applyFull(ctx: Context, theme: Theme, asRoot: Boolean): List<String> =
+        ThemeApply.apply(ctx, theme, asRoot)
+
     /** Pure parsing part: reads a `.theme` file into [dir]. Returns null and fills [logs] on error. */
-    internal fun extract(file: File, dir: File, dw: Int, dh: Int, logs: MutableList<String>): Theme? {
+    internal fun extract(file: File, dir: File, dw: Int, dh: Int, logs: MutableList<String>, source: String = "OPPO .theme"): Theme? {
         val zip = try {
             ZipFile(file)
         } catch (t: Throwable) {
@@ -265,7 +269,7 @@ object OppoTheme {
                 desc = desc,
                 version = version,
                 uuid = uuid,
-                source = "OPPO .theme",
+                source = source,
                 dir = dir.absolutePath,
                 file = file.absolutePath,
                 previews = previews,

@@ -658,7 +658,7 @@ object MiuiTheme {
             saveAll(ctx, listOf(theme))
             logs += "✓ Đã nhập theme .mtz: $title${if (author.isNotBlank()) " — $author" else ""}"
             logs += "• ${listOfNotNull("hình nền".takeIf { wallpaper != null }, "font".takeIf { font != null }, "icon".takeIf { icons != null }).ifEmpty { listOf("không có phần nào dùng được trên ColorOS") }.joinToString(", ")}"
-            logs += "• Khóa màn hình MAML / status bar / widget chỉ chạy trên HyperOS — không áp được trên ColorOS."
+            logs += "• Đang chuyển theme .mtz sang định dạng OPPO (.theme) để áp dụng được trên ColorOS…"
         }
         return logs
     }

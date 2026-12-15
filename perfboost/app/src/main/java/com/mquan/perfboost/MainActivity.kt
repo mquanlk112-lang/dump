@@ -565,6 +565,13 @@ fun BoostScreen() {
                 onPick = { themePicker.launch(arrayOf("*/*")) },
                 onSelect = { selOppo = it },
                 onApplyTheme = { t -> run { OppoTheme.openInThemeStore(ctx, t) } },
+                onApplyNow = { t ->
+                    run {
+                        val useShell = Shell.shizukuAlive() && Shell.shizukuGranted()
+                        OppoTheme.applyFull(ctx, t, asRoot = !useShell)
+                    }
+                },
+                canApply = root || shizukuOk,
                 onWallpaper = { oppoWallpaperFor = it },
                 onApplyFont = { t -> run { FontEngine.apply(ctx, t.title, File(t.font!!)) } },
                 onExportIcons = { t -> run { listOf(OppoTheme.exportIcons(ctx, t)) } }
@@ -1026,6 +1033,8 @@ private fun OppoThemeCard(
     onPick: () -> Unit,
     onSelect: (String) -> Unit,
     onApplyTheme: (OppoTheme.Theme) -> Unit,
+    onApplyNow: (OppoTheme.Theme) -> Unit,
+    canApply: Boolean,
     onWallpaper: (OppoTheme.Theme) -> Unit,
     onApplyFont: (OppoTheme.Theme) -> Unit,
     onExportIcons: (OppoTheme.Theme) -> Unit
@@ -1037,9 +1046,10 @@ private fun OppoThemeCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
-                "Theme OPPO (.theme) làm riêng cho ColorOS. Mở bằng Theme Store để dùng cả theme " +
-                    "(khóa màn hình OPPO, status bar, launcher, icon...). App còn tách sẵn: hình nền " +
-                    "chính + khóa, font (module root hoặc lưu .ttf), icon pack (xuất .zip) và ảnh xem trước.",
+                "Theme OPPO (.theme) làm riêng cho ColorOS — hoặc file .mtz của Xiaomi: app tự chuyển " +
+                    "sang .theme OPPO (hình nền, khóa màn hình, icon, ảnh xem trước). " +
+                    "\"Áp dụng ngay\" (cần Root hoặc Shizuku) gửi thẳng theme cho Theme Store để ColorOS " +
+                    "nạp cả khóa màn hình, status bar, launcher; không có quyền thì dùng \"Mở Theme Store\".",
                 color = c.sub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp
@@ -1129,12 +1139,24 @@ private fun OppoThemeCard(
             }
 
             Spacer(Modifier.height(12.dp))
+            if (canApply) {
+                Button(
+                    onClick = { onApplyNow(theme) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                ) {
+                    Text("Áp dụng ngay (Root/Shizuku)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Button(
                 onClick = { onApplyTheme(theme) },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
             ) {
                 Text("Mở Theme Store (áp dụng cả theme)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
