@@ -179,6 +179,7 @@ fun BoostScreen() {
     var selOppo by remember { mutableStateOf<String?>(null) }
     var oppoWallpaperFor by remember { mutableStateOf<OppoTheme.Theme?>(null) }
     var showTempInfo by remember { mutableStateOf(false) }
+    var showThemeStoreReset by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
     val scope = rememberCoroutineScope()
@@ -500,6 +501,42 @@ fun BoostScreen() {
             )
         }
 
+        // ---------------- Theme Store repair
+        Section("Sửa Theme Store") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text(
+                        "Khôi phục Theme Store bị cài đè bản Trung Quốc trên ROM Global. " +
+                            "Nếu Theme Store là ứng dụng hệ thống có bản cập nhật, PerfBoost sẽ đưa nó về APK gốc trong ROM; sau đó xóa dữ liệu và cache của riêng Theme Store.",
+                        color = c.sub,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { showThemeStoreReset = true },
+                        enabled = !busy && (root || shizukuOk),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                    ) {
+                        Text("Khôi phục Theme Store", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Lưu ý: thao tác sẽ đăng xuất và xóa theme đã tải trong Theme Store. Không xóa dữ liệu ứng dụng khác. " +
+                            "Nếu còn lỗi OPPO_COMPONENT_SAFE, đó là quyền hệ thống của ROM, không phải dữ liệu Theme Store.",
+                        color = c.sub,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
+
         // ---------------- theme (RRO overlays)
         Section("Theme") {
             Card(
@@ -652,6 +689,45 @@ fun BoostScreen() {
             confirmButton = {
                 TextButton(onClick = { showTempInfo = false }) {
                     Text("Đã hiểu", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    if (showThemeStoreReset) {
+        AlertDialog(
+            onDismissRequest = { showThemeStoreReset = false },
+            containerColor = c.card,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text("Khôi phục Theme Store?", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "PerfBoost sẽ kiểm tra gói Theme Store trên máy. Nếu đó là ứng dụng hệ thống đã bị cài đè, " +
+                        "app sẽ gỡ riêng bản cập nhật để quay về APK gốc của ROM. Sau đó xóa toàn bộ dữ liệu và cache " +
+                        "của Theme Store rồi mở lại như lần đầu.\n\n" +
+                        "Bạn sẽ mất phiên đăng nhập, cài đặt và theme đã tải trong Theme Store. Ảnh, tin nhắn, " +
+                        "dữ liệu game và ứng dụng khác không bị xóa. Nếu Theme Store không có sẵn trong ROM, " +
+                        "PerfBoost chỉ xóa dữ liệu, không tự thay APK.",
+                    color = c.sub,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showThemeStoreReset = false
+                        run { ThemeStoreRepair.reset(asRoot = Shell.rootAvailable()) }
+                    }
+                ) {
+                    Text("Xác nhận reset", color = c.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showThemeStoreReset = false }) {
+                    Text("Hủy", color = c.sub, fontSize = 14.sp)
                 }
             }
         )
