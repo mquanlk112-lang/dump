@@ -106,8 +106,8 @@ object MtzToOppo {
                 val entries = z.entries().asSequence().filter { !it.isDirectory }.toList()
                 val byName = entries.associateBy { it.name }
 
-                val desc = byName.entries.firstOrNull { it.key.equals("description.xml", true) }
-                    ?.let { readBytes(z, it.value, 512 * 1024)?.toString(Charsets.UTF_8) } ?: ""
+                val desc = entries.firstOrNull { it.name.equals("description.xml", true) }
+                    ?.let { readBytes(z, it, 512 * 1024)?.toString(Charsets.UTF_8) } ?: ""
                 val title = tag(desc, "title").ifBlank { tag(tag(desc, "titles"), "title") }
                     .ifBlank { src.nameWithoutExtension }
                 val author = tag(desc, "author").ifBlank { tag(desc, "designer") }
@@ -127,7 +127,7 @@ object MtzToOppo {
                     }
                 }
                 // `wallpaper` can also be a nested zip (older / repacked themes)
-                byName["wallpaper"]?.let { e ->
+                entries.firstOrNull { it.name.equals("wallpaper", true) || it.name.equals("wallpaper.zip", true) }?.let { e ->
                     if (!isImage(e.name)) {
                         streamNestedImages(z, e, work, "wall")?.forEach { (n, f) ->
                             val b = f.readBytes()
@@ -534,22 +534,29 @@ object MtzToOppo {
     // ---------------------------------------------------------------- helpers
 
     private fun nestedSource(z: ZipFile, entries: List<ZipEntry>, name: String, tmp: File): File? {
-        val direct = entries.firstOrNull { it.name == name }
+        val direct = entries.firstOrNull {
+            it.name.equals(name, ignoreCase = true) || it.name.equals("$name.zip", ignoreCase = true)
+        }
         if (direct != null) {
             z.getInputStream(direct).use { ins -> tmp.outputStream().use { ins.copyTo(it) } }
             return tmp
         }
-        val inner = entries.filter { it.name.startsWith("$name/") }
+        val prefix = "$name/"
+        val inner = entries.filter { it.name.startsWith(prefix, ignoreCase = true) }
         if (inner.isEmpty()) return null
         ZipOutputStream(tmp.outputStream().buffered()).use { zo ->
+            val written = HashSet<String>()
             for (e in inner) {
                 if (e.isDirectory) continue
-                zo.putNextEntry(ZipEntry(e.name.removePrefix("$name/")))
+                val relative = e.name.substring(prefix.length).replace('\\', '/')
+                if (relative.isBlank() || relative.split('/').any { it == ".." } || relative.startsWith("/")) continue
+                if (!written.add(relative)) continue
+                zo.putNextEntry(ZipEntry(relative))
                 z.getInputStream(e).use { it.copyTo(zo) }
                 zo.closeEntry()
             }
         }
-        return tmp
+        return tmp.takeIf { it.length() > 0L }
     }
 
     private fun streamNestedImages(z: ZipFile, entry: ZipEntry, work: File, prefix: String): List<Pair<String, File>>? {
