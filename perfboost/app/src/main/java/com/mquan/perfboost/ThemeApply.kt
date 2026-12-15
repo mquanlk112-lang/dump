@@ -46,16 +46,15 @@ object ThemeApply {
 
     fun findStore(asRoot: Boolean): Store? {
         for (pkg in CANDIDATES) {
-            val r = Shell.exec("dumpsys package $pkg 2>/dev/null | grep -oE '$pkg/[^ ]*ThemeApplyService' | head -1", asRoot)
-            val comp = r.out.lineSequence().map { it.trim() }
-                .firstOrNull { it.startsWith("$pkg/") && it.contains("ThemeApplyService") }
-            if (comp != null) return Store(pkg, comp)
-        }
-        for (pkg in CANDIDATES) {
-            val r = Shell.exec("pm list packages $pkg 2>/dev/null", asRoot)
-            if (r.out.lineSequence().any { it.trim() == "package:$pkg" }) {
-                return Store(pkg, "$pkg/$DEFAULT_SERVICE")
-            }
+            val dump = Shell.exec("dumpsys package $pkg 2>/dev/null | grep -i 'ThemeApplyService' | head -n 12", asRoot).out
+            val component = Regex("${'$'}{Regex.escape(pkg)}/[A-Za-z0-9_.$]+ThemeApplyService")
+                .find(dump)?.value
+            if (component != null) return Store(pkg, component)
+
+            // Some ROM dumps show only the fully qualified service class, not its flattened component.
+            val serviceClass = Regex("(?:[A-Za-z0-9_]+\\.)*ThemeApplyService")
+                .find(dump)?.value
+            if (serviceClass != null) return Store(pkg, "$pkg/$serviceClass")
         }
         return null
     }
@@ -134,56 +133,59 @@ object ThemeApply {
         runCatching { patched.delete() }
         log("• Đã đưa file vào Download/PerfBoost/$name (${bytes.size / 1024} KB)")
 
-        // 3) permissions + freezer + wake
-        sh("appops set ${store.pkg} MANAGE_EXTERNAL_STORAGE allow")
+        // 3) permissions + freezer + wake. Always restore the previous global setting,
+        // including early returns and exceptions during ThemeApplyService execution.
+        sh("appops set ${'undefined'} MANAGE_EXTERNAL_STORAGE allow")
         val prevFreezer = sh("settings get global cached_apps_freezer").out.trim()
-        sh("settings put global cached_apps_freezer disabled")
-        sh("input keyevent KEYCODE_WAKEUP")
-        sh("am force-stop ${store.pkg}")
-        sh("logcat -c 2>/dev/null")
-        Thread.sleep(800)
-
-        // 4) deliver to ThemeApplyService
-        val start = sh("am startservice -n ${store.service} --es THEME_PATH '$dest'")
-        val startText = start.out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" | ")
-        if (startText.contains("Error", true) || startText.contains("Exception", true) || startText.contains("not found", true)) {
-            log("✗ Theme Store từ chối lệnh áp dụng: ${startText.take(200)}")
-            restoreFreezer(asRoot, prevFreezer)
-            return out
-        }
-        log("• Đã gửi lệnh áp dụng${if (startText.isNotBlank()) ": ${startText.take(120)}" else ""}")
-
-        // 5) wait for ColorOS to finish (big themes take 1-4 min)
-        val uid = sh("stat -c %u /data/data/${store.pkg} 2>/dev/null").out.trim()
         var ok = false
         var last = ""
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        var tick = 0
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(4000)
-            tick++
-            if (asRoot && uid.isNotEmpty() && uid.all { it.isDigit() }) unfreeze(uid)
-            val curNow = sh("settings get global applied_default_theme_package_name").out.trim()
-            if (curNow.isNotBlank() && curNow != "null") last = curNow
-            if (curNow.equals(uuid, true)) {
-                ok = true
-                break
+        try {
+            sh("settings put global cached_apps_freezer disabled")
+            sh("input keyevent KEYCODE_WAKEUP")
+            sh("am force-stop ${'undefined'}")
+            sh("logcat -c 2>/dev/null")
+            Thread.sleep(800)
+
+            // 4) Deliver the package. A non-zero shell exit is a failed start, not an accepted apply.
+            val start = sh("am startservice -n ${'undefined'} --es THEME_PATH '$dest'")
+            val startText = start.out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" | ")
+            if (start.code != 0 || startText.contains("Error", true) ||
+                startText.contains("Exception", true) || startText.contains("not found", true)) {
+                log("✗ Theme Store từ chối lệnh áp dụng: ${'$'}{startText.take(200).ifBlank { "exit=${'$'}{start.code}" }}")
+                return out
             }
-            if (tick % 3 == 0) {
-                // Second success signal (and early failure reason) straight from the store's log.
-                val tail = sh("logcat -d -t 300 2>/dev/null | grep -E 'apply success|ThemeOSVersion is diff|applyThemeByPath' | tail -n 2").out
-                if (tail.contains("apply success")) {
+            log("• Đã gửi lệnh áp dụng${'$'}{if (startText.isNotBlank()) ": ${'$'}{startText.take(120)}" else ""}")
+
+            // 5) Wait for ColorOS to finish (large themes may take several minutes).
+            val uid = sh("stat -c %u /data/data/${'undefined'} 2>/dev/null").out.trim()
+            val deadline = System.currentTimeMillis() + WAIT_MS
+            var tick = 0
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(4000)
+                tick++
+                if (asRoot && uid.isNotEmpty() && uid.all { it.isDigit() }) unfreeze(uid)
+                val curNow = sh("settings get global applied_default_theme_package_name").out.trim()
+                if (curNow.isNotBlank() && curNow != "null") last = curNow
+                if (curNow.equals(uuid, true)) {
                     ok = true
                     break
                 }
-                if (tail.contains("ThemeOSVersion is diff")) {
-                    log("• Theme Store báo lệch EditorVersion: ${tail.lineSequence().last().trim().take(140)}")
-                    break
+                if (tick % 3 == 0) {
+                    val tail = sh("logcat -d -t 300 2>/dev/null | grep -E 'apply success|ThemeOSVersion is diff|applyThemeByPath' | tail -n 2").out
+                    if (tail.contains("apply success")) {
+                        ok = true
+                        break
+                    }
+                    if (tail.contains("ThemeOSVersion is diff")) {
+                        log("• Theme Store báo lệch EditorVersion: ${'$'}{tail.lineSequence().last().trim().take(140)}")
+                        break
+                    }
                 }
+                if (tick == 5) log("• ColorOS đang xử lý theme… (chờ tối đa ${WAIT_MS / 1000}s, giữ màn hình sáng)")
             }
-            if (tick == 5) log("• ColorOS đang xử lý theme… (chờ tối đa ${WAIT_MS / 1000}s, giữ màn hình sáng)")
+        } finally {
+            restoreFreezer(asRoot, prevFreezer)
         }
-        restoreFreezer(asRoot, prevFreezer)
 
         if (ok) {
             log("✓ ColorOS đã áp dụng theme (UUID ${uuid.take(8)}…)")
