@@ -360,7 +360,9 @@ object MtzToOppo {
                     return true
                 }
                 fun writeStaticForPackage(pkg: String, data: ByteArray) {
-                    val destinations = ICON_ALIASES[pkg.lowercase()] ?: listOf(pkg)
+                    // ColorOS aliases first, source package kept as a harmless extra file/entry
+                    // (other ROM builds name the same system app differently).
+                    val destinations = ((ICON_ALIASES[pkg.lowercase()] ?: listOf(pkg)) + pkg).distinct()
                     var wrote = false
                     for (dest in destinations) {
                         if (writeOnce("res/drawable-xxhdpi/$dest.png", data)) wrote = true
