@@ -82,7 +82,8 @@ class MtzToOppoTest {
         ZipFile(res.file).use { z ->
             val info = entry(z, "themeInfo.xml")!!.toString(Charsets.UTF_8)
             assertTrue(info.contains("<EditorVersion>16000</EditorVersion>"))
-            assertTrue(info.contains("<IsGlobalTheme>1</IsGlobalTheme>"))
+            // partial theme (wallpaper/lock/icons/picture only) -> not a global theme
+            assertTrue(info.contains("<IsGlobalTheme>0</IsGlobalTheme>"))
             assertTrue(info.contains("<AutoGenerate>0</AutoGenerate>"))
             assertTrue(info.contains("<UUID>${res.uuid}</UUID>"))
             assertTrue(info.contains("<Author>Tester</Author>"))
@@ -247,6 +248,93 @@ class MtzToOppoTest {
         assertTrue(gen.contains("format=\"H:mm\""))
         assertTrue(gen.contains("size=\"200\""))
         assertTrue(ThemePatch.wellFormed(gen))
+    }
+
+    @Test
+    fun fancyClockAndCalendarBecomeOppoDynamicIcons() {
+        val icons = zip(
+            "res/drawable-xxhdpi/com.android.deskclock.png" to "STATIC_CLOCK".toByteArray(),
+            "res/drawable-xxhdpi/com.android.calendar.png" to "STATIC_CAL".toByteArray(),
+            "res/drawable-xxhdpi/com.miui.gallery.png" to "GALLERY_ICON".toByteArray(),
+            "fancy_icons/com.android.deskclock/bg.png" to "FANCY_BG".toByteArray(),
+            "fancy_icons/com.android.deskclock/hour.png" to "HOUR_HAND".toByteArray(),
+            "fancy_icons/com.android.deskclock/minute.png" to "MINUTE_HAND".toByteArray(),
+            "fancy_icons/com.android.deskclock/den440/clock_bg.png" to "DENSE_BG".toByteArray(),
+            "fancy_icons/com.android.calendar/Calendar_1.png" to "DAY1".toByteArray(),
+            "fancy_icons/com.android.calendar/Calendar_15.png" to "DAY15".toByteArray(),
+            "fancy_icons/com.android.calendar/manifest.xml" to
+                "<Icon><Image srcExp=\"'Calendar_'+#date+'.png'\"/>" +
+                "<DateTime x=\"120\" y=\"58\" color=\"#ff0081ff\" size=\"39\" format=\"E\" fontFamily=\"mipro-bold\"/></Icon>".toByteArray()
+        )
+        val src = mtz(
+            listOf(
+                "description.xml" to desc,
+                "wallpaper/default_wallpaper.jpg" to "HOME".toByteArray(),
+                "icons" to icons
+            )
+        )
+        val out = Files.createTempDirectory("fancy-dyn").toFile()
+        val logs = mutableListOf<String>()
+        val result = MtzToOppo.convert(src, out, 2400, 1080, "16000", logs)
+        assertNotNull(logs.toString(), result)
+        result!!
+
+        ZipFile(result.file).use { theme ->
+            val iconsFile = File(out, "icons-dyn.zip")
+            theme.getInputStream(theme.getEntry("icons")).use { input ->
+                iconsFile.outputStream().use { input.copyTo(it) }
+            }
+            ZipFile(iconsFile).use { converted ->
+                // real static icons win over fancy artwork tiles
+                assertEquals("STATIC_CLOCK", entry(converted, "res/drawable-xxhdpi/com.android.deskclock.png")?.toString(Charsets.UTF_8))
+                assertEquals("STATIC_CLOCK", entry(converted, "res/drawable-xxhdpi/com.coloros.alarmclock.png")?.toString(Charsets.UTF_8))
+                assertEquals("STATIC_CAL", entry(converted, "res/drawable-xxhdpi/com.coloros.calendar.png")?.toString(Charsets.UTF_8))
+                // MIUI gallery aliased to the ColorOS gallery package
+                assertEquals("GALLERY_ICON", entry(converted, "res/drawable-xxhdpi/com.coloros.gallery3d.png")?.toString(Charsets.UTF_8))
+                // dynamic clock under OPPO's ic_launcher_clock fancy folder
+                assertEquals("FANCY_BG", entry(converted, "fancy_icons/ic_launcher_clock/images/drawable-xxhdpi/clock_day_bg.png")?.toString(Charsets.UTF_8))
+                assertEquals("HOUR_HAND", entry(converted, "fancy_icons/ic_launcher_clock/images/drawable-xxhdpi/clock_day_hour.png")?.toString(Charsets.UTF_8))
+                assertEquals("MINUTE_HAND", entry(converted, "fancy_icons/ic_launcher_clock/images/drawable-xxhdpi/clock_day_minute.png")?.toString(Charsets.UTF_8))
+                assertNotNull(entry(converted, "fancy_icons/ic_launcher_clock/manifest.xml"))
+                assertEquals("STATIC_CLOCK", entry(converted, "res/drawable-xxhdpi/ic_launcher_clock.png")?.toString(Charsets.UTF_8))
+                // dynamic calendar under OPPO's ic_launcher_calender fancy folder
+                assertEquals("DAY1", entry(converted, "fancy_icons/ic_launcher_calender/images/drawable-xxhdpi/Calendar_1.png")?.toString(Charsets.UTF_8))
+                assertEquals("DAY15", entry(converted, "fancy_icons/ic_launcher_calender/images/drawable-xxhdpi/Calendar_15.png")?.toString(Charsets.UTF_8))
+                val calManifest = entry(converted, "fancy_icons/ic_launcher_calender/manifest.xml")!!.toString(Charsets.UTF_8)
+                assertTrue(calManifest.contains("srcExp=\"'Calendar_'+#date+'.png'\""))
+                assertTrue(calManifest.contains("format=\"E\""))
+                assertTrue(!calManifest.contains("fontFamily"))
+                assertEquals("STATIC_CAL", entry(converted, "res/drawable-xxhdpi/ic_launcher_calender.png")?.toString(Charsets.UTF_8))
+                // allApps: named dynamic entries first, then package entries
+                val allApps = entry(converted, "allApps.xml")!!.toString(Charsets.UTF_8)
+                assertTrue(allApps.contains("<icon name=\"ic_launcher_clock.png\" package=\"com.coloros.alarmclock\"/>"))
+                assertTrue(allApps.contains("<icon name=\"ic_launcher_calender.png\" package=\"com.coloros.calendar\"/>"))
+                assertTrue(allApps.contains("<icon name=\"com.coloros.gallery3d.png\" package=\"com.coloros.gallery3d\"/>"))
+                assertTrue(allApps.indexOf("ic_launcher_clock.png") < allApps.indexOf("com.coloros.gallery3d.png"))
+            }
+        }
+    }
+
+    @Test
+    fun textFormatIsRewrittenToTextInPortedAndGeneratedMaml() {
+        val assets = setOf("bg.jpg")
+        val source = "<Lockscreen version=\"1\"><Wallpaper src=\"bg.jpg\"/>" +
+            "<Text x=\"10\" y=\"20\" size=\"30\" format=\"HELLO\"/>" +
+            "<DateTime x=\"100\" y=\"200\" size=\"60\" format=\"HH:mm\"/></Lockscreen>"
+        val ported = MtzToOppo.portMaml(source, "bg.jpg", assets)
+        assertNotNull(ported)
+        assertTrue(ported!!.contains("text=\"HELLO\""))
+        assertTrue(!ported.contains("<Text x=\"10\" y=\"20\" size=\"30\" format="))
+        assertTrue(ported.contains("format=\"HH:mm\""))
+        // native-style Unlocker, no MIUI swipe var
+        assertTrue(ported.contains("<Unlocker name=\"unlocker\">"))
+        assertTrue(ported.contains("-#unlocker.move_y"))
+        assertTrue(!ported.contains("unlock_pan"))
+
+        val generated = MtzToOppo.generatedLockscreen(source, "bg.jpg")
+        assertTrue(generated.contains("text=\"Vuốt lên để mở khóa\""))
+        assertTrue(!generated.contains("format=\"Vuốt"))
+        assertTrue(ThemePatch.wellFormed(generated))
     }
 
     @Test

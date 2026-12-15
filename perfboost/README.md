@@ -2,6 +2,15 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.2.1 — sửa lỗi theme áp được mỗi hình nền
+
+Nguyên nhân thật (soi Theme Store + file `.theme` sinh ra): (1) nhánh copy lockstyle trong Theme Store chỉ chạy khi file nằm ở thư mục nội bộ (`theme_bak/customized_theme`, `media/themeInner`…) — file đưa từ `/sdcard/Download/PerfBoost` bị bỏ qua khóa màn hình âm thầm; (2) bản đã cài thiếu luôn module `icons`; (3) MAML tự sinh dùng `<Text format=>` (ColorOS chỉ nhận `text=` cho `<Text>`, `format=` chỉ dành cho `<DateTime>`); (4) `IsGlobalTheme` bị ép cứng `1` kể cả với theme một phần.
+
+- **Giao file từ thư mục nội bộ của Theme Store** (`<custom>/theme_bak/customized_theme/`, `/data/theme_bak/customized_theme/`, `<product>/media/themeInner/`…) để nhánh lockstyle chạy; không ghi được thì mới fallback `/sdcard` và (khi có root) chép thẳng `lockstyle`/`icons` vào `/data/theme`.
+- **Icon pack đầy đủ hơn:** luôn ưu tiên `res/drawable-xxhdpi/<pkg>.png` tĩnh (ảnh fancy không còn giành chỗ của icon thật), alias package MIUI → ColorOS (`com.android.deskclock` → `com.coloros.alarmclock`, `com.miui.gallery` → `com.coloros.gallery3d`, …), và dựng lại icon động dưới tên OPPO `ic_launcher_clock` / `ic_launcher_calender` (`fancy_icons/` + entry `allApps.xml` đặt trước).
+- **MAML đúng chuẩn native:** `<Text text=>`, Unlocker rút gọn như lockstyle gốc của máy (`-#unlocker.move_y`), bỏ `fontFamily` MIUI khi port.
+- **`IsGlobalTheme` theo module:** giữ nguyên giá trị của gói gốc; thiếu thì suy ra — có module app/hệ thống (`com.*`) mới là `1`, theme chỉ gồm wallpaper/khóa/icon là `0`.
+
 ## 2.2.0 — Theme Store về bản ROM, Shizuku bị chặn quyền, hết CDATA trong tên theme
 
 - **Sửa Theme Store (bản 2.1.2) giờ xác minh rõ ràng hơn:** đọc `dumpsys package` để in `versionName`/`versionCode` và cho biết app đang chạy *bản cài đè trong `/data/app`* hay *bản gốc trên phân vùng ROM*; sau khi gỡ cập nhật thì kiểm tra lại `pm path`, bật lại bằng `pm install-existing` nếu ROM gỡ luôn app, xoá dữ liệu 2 lần, cấp `MANAGE_EXTERNAL_STORAGE`, rồi mở thử và đọc `logcat` xem còn hộp thoại *"unofficial source"* hay không.

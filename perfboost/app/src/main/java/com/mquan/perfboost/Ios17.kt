@@ -275,13 +275,12 @@ object Ios17 {
     internal fun lockManifest(id: Long): String = """<?xml version="1.0" encoding="utf-8"?>
 <Lockscreen displayDesktop="true" frameRate="60" screenWidth="1080" showSysWallpaper="false" version="1">
 	<Wallpaper x="#screen_width/2" y="#screen_height/2" alignV="center" align="center" w="#screen_width" h="#screen_height+30" src="bg.jpg"/>
-	<Var name="unlock_pan" expression="ifelse(ge(#touch_begin_y-#touch_y,200),1,0)"/>
 	<DateTime x="#screen_width/2" y="330" align="center" alignV="center" size="44" color="#ffffff" format="EEEE, d MMMM" alpha="235"/>
 	<DateTime x="#screen_width/2" y="390" align="center" alignV="center" size="230" color="#ffffff" format="HH:mm" alpha="255"/>
-	<Text x="#screen_width/2" y="#screen_height-190" align="center" alignV="center" size="32" color="#ccffffff" format="Vuốt lên để mở khóa"/>
-	<Unlocker name="unlocker" alwaysShow="true" bounceInitSpeed="2000" bounceAccelation="1500">
-		<StartPoint x="#touch_begin_x" y="#touch_begin_y" w="1" h="1"><NormalState></NormalState></StartPoint>
-		<EndPoint x="#touch_x" y="ifelse(#unlock_pan,#touch_y,-100)" w="1" h="1"></EndPoint>
+	<Text x="#screen_width/2" y="#screen_height-190" align="center" alignV="center" size="32" color="#ccffffff" text="Vuốt lên để mở khóa"/>
+	<Unlocker name="unlocker">
+		<StartPoint h="1" w="1" x="#touch_begin_x" y="#touch_begin_y"/>
+		<EndPoint h="1" w="1" x="ifelse(gt(-#unlocker.move_y,250),#touch_x,-1)" y="ifelse(gt(-#unlocker.move_y,250),#touch_y,-1)"/>
 	</Unlocker>
 </Lockscreen>
 """

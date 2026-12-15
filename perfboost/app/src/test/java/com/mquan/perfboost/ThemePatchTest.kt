@@ -100,6 +100,32 @@ class ThemePatchTest {
     }
 
     @Test
+    fun isGlobalThemeIsPreservedOrInferredFromModules() {
+        // explicit values survive patching untouched
+        val partial = ThemePatch.patchInfo(
+            "<OplusSmartPhoneThemeInfo><IsGlobalTheme>0</IsGlobalTheme>" +
+                "<packageInfo><package name=\"wallpaper\" version=\"001\"/></packageInfo></OplusSmartPhoneThemeInfo>",
+            "U", "17000", 1080, 2400, "now"
+        )
+        assertTrue(partial.contains("<IsGlobalTheme>0</IsGlobalTheme>"))
+        // missing value: app modules -> global, wallpaper-only -> partial
+        val full = ThemePatch.patchInfo(
+            "<OplusSmartPhoneThemeInfo><packageInfo>" +
+                "<package name=\"com.android.contacts\" version=\"003\"/></packageInfo></OplusSmartPhoneThemeInfo>",
+            "U", "17000", 1080, 2400, "now"
+        )
+        assertTrue(full.contains("<IsGlobalTheme>1</IsGlobalTheme>"))
+        val wallOnly = ThemePatch.patchInfo(
+            "<OplusSmartPhoneThemeInfo><packageInfo>" +
+                "<package name=\"wallpaper\" version=\"001\"/><package name=\"icons\" version=\"001\"/></packageInfo></OplusSmartPhoneThemeInfo>",
+            "U", "17000", 1080, 2400, "now"
+        )
+        assertTrue(wallOnly.contains("<IsGlobalTheme>0</IsGlobalTheme>"))
+        assertEquals("1", ThemePatch.inferIsGlobalTheme(listOf("wallpaper", "com.android.systemui")))
+        assertEquals("0", ThemePatch.inferIsGlobalTheme(listOf("wallpaper", "lockscreen", "icons", "picture")))
+    }
+
+    @Test
     fun rejectsZipWithoutThemeInfo() {
         val f = File(Files.createTempDirectory("patch").toFile(), "bad.theme")
         f.writeBytes(zip("wallpaper" to "WP".toByteArray()))

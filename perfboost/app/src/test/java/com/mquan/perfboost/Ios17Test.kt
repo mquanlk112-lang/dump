@@ -13,7 +13,10 @@ class Ios17Test {
         assertTrue(m.contains("format=\"HH:mm\""))
         assertTrue(m.contains("size=\"230\""))
         assertTrue(m.contains("<Unlocker"))
-        assertTrue(m.contains("Vuốt lên để mở khóa"))
+        // ColorOS <Text> reads text=; format= on Text renders nothing
+        assertTrue(m.contains("text=\"Vuốt lên để mở khóa\""))
+        assertTrue(!m.contains("<Text x=\"#screen_width/2\" y=\"#screen_height-190\" align=\"center\" alignV=\"center\" size=\"32\" color=\"#ccffffff\" format="))
+        assertTrue(m.contains("-#unlocker.move_y"))
         assertTrue(ThemePatch.wellFormed(m))
     }
 
@@ -25,7 +28,7 @@ class Ios17Test {
             modules, 2400, 1080, "2026-01-01 00:00:00"
         )
         assertTrue(xml.contains("<Summary>iOS 17</Summary>"))
-        assertTrue(xml.contains("<IsGlobalTheme>1</IsGlobalTheme>"))
+        assertTrue(xml.contains("<IsGlobalTheme>0</IsGlobalTheme>"))
         assertTrue(xml.contains("<AutoGenerate>0</AutoGenerate>"))
         assertTrue(xml.contains("<resolution>2400*1080</resolution>"))
         for (m in modules) assertTrue(xml.contains("<package name=\"$m\""))

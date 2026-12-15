@@ -14,8 +14,14 @@ import java.util.Locale
  * that check — so the whole chain is:
  *
  *   patch themeInfo.xml (EditorVersion = ro.oplus.theme.version, fresh UUID, module
- *   declarations rebuilt from the real zip entries, IsGlobalTheme = 1)
- *     -> stream the package to /data/local/tmp, copy to /sdcard/Download/PerfBoost
+ *   declarations rebuilt from the real zip entries, IsGlobalTheme preserved/inferred)
+ *     -> stream the package to /data/local/tmp, then copy it into a Theme Store internal
+ *        directory (`theme_bak/customized_theme` or `media/themeInner`): the store's
+ *        lockstyle branch (`tf.b(path)`) only runs for those prefixes, so delivering from
+ *        /sdcard applies the wallpaper but silently drops the lock screen — the classic
+ *        "chỉ đổi mỗi hình nền" symptom. Falls back to /sdcard/Download/PerfBoost (plus a
+ *        root-only direct copy of lockstyle/icons into /data/theme) when no internal
+ *        directory is writable.
  *     -> appops set <store> MANAGE_EXTERNAL_STORAGE allow
  *     -> settings put global cached_apps_freezer disabled (ColorOS freezes :applyTheme)
  *     -> am startservice -n <store>/<ThemeApplyService> --es THEME_PATH <path>
@@ -108,7 +114,9 @@ object ThemeApply {
         log("• Đã sửa themeInfo.xml: UUID ${uuid.take(8)}… · ${res.modules.size} module (${res.modules.keys.take(8).joinToString(", ")}${if (res.modules.size > 8) "…" else ""})")
         if (cur.isNotBlank() && cur != "null") log("• UUID đang áp dụng: ${cur.take(8)}… → đổi UUID mới để ColorOS không bỏ qua")
 
-        // 2) stream to a shell-readable place, then into Download/PerfBoost
+        // 2) stream to a shell-readable place, then deliver from a path the Theme Store accepts
+        //    for the lockstyle branch (see the class doc): an internal theme directory first,
+        //    /sdcard/Download/PerfBoost only as a fallback.
         val tmp = "/data/local/tmp/pb_${uuid.take(8)}.theme"
         val bytes = try {
             patched.readBytes()
@@ -123,18 +131,41 @@ object ThemeApply {
             return out
         }
         val name = "${Wallpapers.safeName(theme.title)}_${uuid.take(6)}.theme"
-        val dest = "/sdcard/Download/PerfBoost/$name"
-        val cpCmd = "mkdir -p '/sdcard/Download/PerfBoost' && cp '$tmp' '$dest' && chmod 644 '$dest' && rm -f '$tmp' && echo OK"
-        var cp = sh(cpCmd)
-        if (!cp.out.contains("OK") && asRoot && Shell.shizukuGranted()) {
-            // some root namespaces cannot see /sdcard (FUSE) — let the shell uid copy it instead
-            cp = Shell.exec(cpCmd, false)
+        val internalName = "pb_${uuid.take(8)}.theme"
+        var dest = ""
+        var deliveredInternal = false
+        for (dir in themeStoreInternalDirs()) {
+            val target = "$dir/$internalName"
+            val r = sh("mkdir -p '$dir' 2>/dev/null && chmod 755 '$dir' 2>/dev/null; " +
+                "cp '$tmp' '$target' && chmod 644 '$target' && stat -c %s '$target' 2>/dev/null")
+            val sz = r.out.trim().lineSequence().map { it.trim() }.lastOrNull()?.toLongOrNull()
+            if (r.code == 0 && sz == bytes.size.toLong()) {
+                dest = target
+                deliveredInternal = true
+                break
+            }
         }
-        if (!cp.out.contains("OK")) {
-            log("✗ Không chép được vào Download/PerfBoost: ${cp.out.take(160)}")
-            return out
+        if (!deliveredInternal) {
+            val sdDest = "/sdcard/Download/PerfBoost/$name"
+            val cpCmd = "mkdir -p '/sdcard/Download/PerfBoost' && cp '$tmp' '$sdDest' && chmod 644 '$sdDest' && echo OK"
+            var cp = sh(cpCmd)
+            if (!cp.out.contains("OK") && asRoot && Shell.shizukuGranted()) {
+                // some root namespaces cannot see /sdcard (FUSE) — let the shell uid copy it instead
+                cp = Shell.exec(cpCmd, false)
+            }
+            if (!cp.out.contains("OK")) {
+                log("✗ Không chép được vào Download/PerfBoost: ${cp.out.take(160)}")
+                return out
+            }
+            dest = sdDest
+            log("• Không ghi được vào thư mục nội bộ của Theme Store — dùng Download/PerfBoost/$name. " +
+                "Lưu ý: Theme Store bỏ qua khóa màn hình với đường dẫn này (chỉ còn hình nền)" +
+                if (asRoot) "; app sẽ chép lockstyle/icons thẳng vào /data/theme sau khi áp."
+                else "; hãy nhập theme bằng Theme Store (\"Mở Theme Store\") để áp cả khóa màn hình.")
+        } else {
+            log("• Đã đưa file vào $dest (${bytes.size / 1024} KB) — khóa màn hình sẽ được áp cùng lúc")
         }
-        log("• Đã đưa file vào Download/PerfBoost/$name (${bytes.size / 1024} KB)")
+        sh("rm -f '$tmp' 2>/dev/null")
 
         // 3) permissions + freezer + wake. Always restore the previous global setting,
         // including early returns and exceptions during ThemeApplyService execution.
@@ -210,6 +241,11 @@ object ThemeApply {
 
         if (ok) {
             log("✓ ColorOS đã áp dụng theme (UUID ${uuid.take(8)}…)")
+            if (!deliveredInternal && asRoot) {
+                // The /sdcard path skipped the store's lockstyle branch; with root we can place
+                // the lockstyle/icons modules where Keyguard/launcher actually read them.
+                copyModulesDirectToDataTheme(patched).forEach { log(it) }
+            }
             // ColorOS 12+ only sets the desktop wallpaper; push the keyguard image separately.
             val lock = theme.lockWallpaper?.let { File(it) }
             if (lock != null && lock.exists()) {
@@ -228,6 +264,65 @@ object ThemeApply {
             } else {
                 log("• Không đọc được log. Thử lại khi màn hình đang sáng, hoặc dùng \"Mở Theme Store\".")
             }
+        }
+        return out
+    }
+
+    /**
+     * Directories whose paths pass the Theme Store's `tf.b()` gate for the lockstyle branch:
+     * `<custom>/theme_bak/customized_theme/`, `/data/theme_bak/customized_theme/`, and
+     * `<product>/media/themeInner/` (custom/product resolved the same way `PathUtils.i()/j()`
+     * do on ColorOS, with the usual literal fallbacks).
+     */
+    private fun themeStoreInternalDirs(): List<String> {
+        fun oplusDir(method: String): String? = try {
+            val m = android.os.Environment::class.java.getMethod(method)
+            (m.invoke(null) as? java.io.File)?.absolutePath
+        } catch (t: Throwable) {
+            null
+        }
+        val custom = oplusDir("getOplusCustomDirectory")
+        val product = oplusDir("getOplusProductDirectory")
+        return listOfNotNull(
+            custom?.let { "$it/theme_bak/customized_theme" },
+            "/data/theme_bak/customized_theme",
+            product?.let { "$it/media/themeInner" },
+            "/my_company/theme_bak/customized_theme",
+            "/my_product/media/themeInner"
+        ).distinct()
+    }
+
+    /** Root-only fallback: copy lockstyle/icons from the patched package straight into /data/theme. */
+    private fun copyModulesDirectToDataTheme(patched: File): List<String> {
+        val out = mutableListOf<String>()
+        val targets = listOf(
+            "lockscreen/lockstyle" to "/data/theme/lock/lockstyle",
+            "icons" to "/data/theme/icons"
+        )
+        try {
+            java.util.zip.ZipFile(patched).use { z ->
+                for ((entryName, target) in targets) {
+                    val e = z.getEntry(entryName) ?: continue
+                    if (e.size < 0 || e.size > 64L * 1024 * 1024) {
+                        out += "• Bỏ qua chép thẳng $entryName (quá lớn)"
+                        continue
+                    }
+                    val data = z.getInputStream(e).use { it.readBytes() }
+                    val dir = target.substringBeforeLast('/')
+                    Shell.exec("mkdir -p '$dir' && chmod 755 '$dir' 2>/dev/null", true)
+                    val r = Shell.execWithInput("cat > '$target'", data, true)
+                    Shell.exec("chmod 644 '$target' 2>/dev/null", true)
+                    val sz = Shell.exec("stat -c %s '$target' 2>/dev/null", true).out.trim().toLongOrNull()
+                    val label = entryName.substringAfterLast('/')
+                    out += if (r.code == 0 && sz == data.size.toLong()) {
+                        "✓ Đã chép thẳng $label vào $target"
+                    } else {
+                        "✗ Chép thẳng $target lỗi (size=$sz)"
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            out += "✗ Chép thẳng module vào /data/theme lỗi: ${t.message}"
         }
         return out
     }

@@ -18,7 +18,11 @@ import java.util.zip.ZipOutputStream
  *    applied one), so declarations are rebuilt from the real zip entries;
  *  - modules are named `<name>_<version>` when the version is not `001` (e.g. `icons` vs
  *    `com.android.contacts_003`), and the version has to match the declaration;
- *  - `IsGlobalTheme` has to be `1` for a whole theme (wallpaper + lock screen + icons + apps);
+ *  - `IsGlobalTheme` is part of the package contract: native ColorOS themes that only ship
+ *    wallpaper / lock screen / icons use `0`, full themes that also replace SystemUI, launcher
+ *    or system apps use `1`. Forcing `1` on a partial theme makes ColorOS expect modules that
+ *    are not in the zip, which is one of the reasons an imported theme can end up applying
+ *    only its wallpaper. The value is therefore preserved (and defaults to `0`);
  *  - the system treats `applied_default_theme_package_name == UUID` as "already applied", so a
  *    fresh UUID is needed every time the same theme is re-applied.
  */
@@ -95,6 +99,20 @@ object ThemePatch {
         return if (idx > 0) xml.substring(0, idx) + block + "\n" + xml.substring(idx) else xml
     }
 
+    /**
+     * `1` only for full themes that carry app/system modules (`com.*`, launcher, systemui…);
+     * wallpaper/lockscreen/icons/picture-only packages are partial themes and use `0`, like the
+     * native ColorOS packages that ship just those modules.
+     */
+    fun inferIsGlobalTheme(modules: Collection<String>): String {
+        val global = modules.any { name ->
+            val base = name.trim()
+            base.startsWith("com.", true) ||
+                base.lowercase() in setOf("systemui", "launcher", "com.android.systemui", "com.oppo.launcher")
+        }
+        return if (global) "1" else "0"
+    }
+
     /** Sets the fields the ThemeApplyService validates. */
     fun patchInfo(
         xml: String, uuid: String, editorVersion: String, dw: Int, dh: Int, now: String
@@ -104,7 +122,12 @@ object ThemePatch {
         s = setTag(s, "PackageName", uuid)
         if (editorVersion.isNotBlank()) s = setTag(s, "EditorVersion", editorVersion)
         s = setTag(s, "LastModifyTime", now)
-        s = setTag(s, "IsGlobalTheme", "1")
+        // Preserve the package's own IsGlobalTheme; only infer one when it is missing/invalid.
+        // Forcing 1 on a partial (wallpaper/lock/icons) package mismatches the native contract.
+        val existingGlobal = tag(s, "IsGlobalTheme")
+        val globalTheme = if (existingGlobal == "1" || existingGlobal == "0") existingGlobal
+            else inferIsGlobalTheme(declaredOf(s).keys)
+        s = setTag(s, "IsGlobalTheme", globalTheme)
         if (tag(s, "VersionName").isBlank()) s = setTag(s, "VersionName", "1.0.0")
         if (tag(s, "VersionCode").isBlank()) s = setTag(s, "VersionCode", "1")
         if (tag(s, "StandardVersion").isBlank()) s = setTag(s, "StandardVersion", "1")
