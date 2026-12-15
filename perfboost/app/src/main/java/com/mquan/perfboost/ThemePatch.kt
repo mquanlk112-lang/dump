@@ -69,9 +69,14 @@ object ThemePatch {
 
     /** Rewrites `<packageInfo>` so every module in the zip is declared with its real version. */
     fun align(xml: String, entries: List<String>): String {
-        val merged = linkedMapOf<String, MutableSet<String>>()
-        for ((k, v) in declaredOf(xml)) merged.getOrPut(k) { sortedSetOf() }.addAll(v)
-        for ((k, v) in modulesOf(entries)) merged.getOrPut(k) { sortedSetOf() }.addAll(v)
+        // Never keep declarations for modules that are not present in the archive.
+        // Stale packageInfo entries can make ThemeApplyService try to unpack missing modules.
+        val actual = modulesOf(entries).toMutableMap()
+        if (entries.any { it.trimStart('/').startsWith("picture/", ignoreCase = true) }) {
+            // "picture" is a real Theme Store module, although it is not parsed as a resource module.
+            actual["picture"] = declaredOf(xml)["picture"] ?: listOf("001")
+        }
+        val merged = actual.mapValues { it.value.toMutableSet() }
 
         val block = buildString {
             append("  <packageInfo>\n")
