@@ -1,6 +1,7 @@
 package com.mquan.powerfiles
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -63,5 +64,32 @@ class FsTest {
         assertEquals("root", ownerLabel(0, 0))
         assertEquals("shell", ownerLabel(2000, 2000))
         assertEquals("u0_a123", ownerLabel(10123, 10123))
+    }
+
+    @Test
+    fun ownerNamesAndLocked() {
+        val app = Fs.parseLsLine("drwx------ 2 u0_a123 u0_a123 4096 2024-05-01 10:20 com.example", "/data/data", null, 2000)
+        assertNotNull(app)
+        assertEquals(10123, app!!.uid)
+        assertTrue(app.locked)
+
+        val data = Fs.parseLsLine("drwxrwx--x 2 system system 4096 2024-05-01 10:20 data", "/", null, 2000)
+        assertTrue(data!!.locked)
+
+        val open = Fs.parseLsLine("drwxr-xr-x 2 root root 4096 2024-05-01 10:20 app", "/", null, 2000)
+        assertFalse(open!!.locked)
+
+        val asRoot = Fs.parseLsLine("drwx------ 2 u0_a123 u0_a123 4096 2024-05-01 10:20 x", "/data/data", null, 0)
+        assertFalse(asRoot!!.locked)
+    }
+
+    @Test
+    fun ownerParsing() {
+        assertEquals(0, Fs.parseOwner("root"))
+        assertEquals(2000, Fs.parseOwner("shell"))
+        assertEquals(10123, Fs.parseOwner("u0_a123"))
+        assertEquals(1000, Fs.parseOwner("system"))
+        assertEquals(1023, Fs.parseOwner("media_rw"))
+        assertEquals(5555, Fs.parseOwner("5555"))
     }
 }

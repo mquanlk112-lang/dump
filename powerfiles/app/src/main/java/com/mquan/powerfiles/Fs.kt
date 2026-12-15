@@ -5,8 +5,8 @@ import java.util.Calendar
 
 /**
  * File system access layer. Every operation goes straight to java.io when the app's own uid
- * is allowed to do it, and falls back to the shell (Shizuku uid 2000 or root uid 0) otherwise —
- * that fallback is what lets PowerFiles browse /data/local/tmp, /data/app, /data/data, /system…
+ * is allowed to do it, and falls back to the shell (Shizuku or root) otherwise — that fallback
+ * is what lets PowerFiles browse /data/local/tmp, /data/app, /data/data, /system…
  */
 object Fs {
 
@@ -20,12 +20,19 @@ object Fs {
         val mode: String = "",
         val uid: Int = -1,
         val gid: Int = -1,
-        val mtime: Long = 0
+        val mtime: Long = 0,
+        /** True when the active uid cannot read/enter this entry (e.g. /data/data under Shizuku). */
+        val locked: Boolean = false
     ) {
         val permOctal: String get() = modeToOctal(mode)
     }
 
-    data class ListResult(val entries: List<Entry>, val error: String? = null)
+    data class ListResult(
+        val entries: List<Entry>,
+        val error: String? = null,
+        /** Extra explanation for synthetic listings of protected directories. */
+        val note: String? = null
+    )
 
     private fun root(): Boolean = Shell.useRoot()
 
@@ -56,6 +63,53 @@ object Fs {
         return String.format("%03o", v)
     }
 
+    /** `ls -la` prints user names when `-n` is not used; map the common ones back to uids. */
+    internal fun parseOwner(s: String): Int {
+        s.toIntOrNull()?.let { return it }
+        if (s.startsWith("u0_a")) return s.removePrefix("u0_a").toIntOrNull()?.let { 10000 + it } ?: -1
+        return when (s) {
+            "root" -> 0
+            "system" -> 1000
+            "radio" -> 1001
+            "bluetooth" -> 1002
+            "graphics" -> 1003
+            "input" -> 1004
+            "audio" -> 1005
+            "camera" -> 1006
+            "log" -> 1007
+            "wifi" -> 1010
+            "adb" -> 1011
+            "install" -> 1012
+            "media" -> 1013
+            "sdcard_rw" -> 1015
+            "keystore" -> 1017
+            "media_rw" -> 1023
+            "nfc" -> 1027
+            "sdcard_r" -> 1028
+            "package" -> 1032
+            "sdcard_all" -> 1035
+            "shell" -> 2000
+            "everybody" -> 9997
+            else -> -1
+        }
+    }
+
+    /** DAC check for [myUid] against a mode string (SELinux may still block more). */
+    internal fun lockedFor(mode: String, uid: Int, gid: Int, myUid: Int): Boolean {
+        if (myUid <= 0) return false
+        if (mode.length < 10) return false
+        val type = mode[0]
+        if (type != '-' && type != 'd') return false
+        val bit = when {
+            uid == myUid -> 0
+            gid == myUid -> 3
+            else -> 6
+        }
+        val r = mode[1 + bit] == 'r'
+        val x = mode[3 + bit] == 'x' || mode[3 + bit] == 's' || mode[3 + bit] == 't'
+        return !r || (type == 'd' && !x)
+    }
+
     private fun parseTime(date: String, time: String): Long {
         val d = date.split('-')
         val t = time.split(':')
@@ -72,11 +126,16 @@ object Fs {
     }
 
     /**
-     * Parses one line of `ls -lan`:
+     * Parses one line of `ls -lan` / `ls -la`:
      * `drwxrwx--x 2 u0_a123 u0_a123 4096 2024-05-01 10:20 name`
      * When [dir] is null the printed name is already an absolute path (ls of a single file).
      */
-    internal fun parseLsLine(line: String, dir: String?, nameOverride: String? = null): Entry? {
+    internal fun parseLsLine(
+        line: String,
+        dir: String?,
+        nameOverride: String? = null,
+        myUid: Int = -1
+    ): Entry? {
         val t = line.trim()
         if (t.isEmpty() || t.startsWith("total ")) return null
         val p = t.split(Regex("\\s+"), limit = 8)
@@ -92,34 +151,54 @@ object Fs {
             link = rawName.substring(idx + 4)
             rawName = rawName.substring(0, idx)
         }
-        val uid = p[2].toIntOrNull() ?: -1
-        val gid = p[3].toIntOrNull() ?: -1
+        val uid = parseOwner(p[2])
+        val gid = parseOwner(p[3])
         val size = p[4].toLongOrNull() ?: 0L
         val mtime = parseTime(p[5], p[6])
         val name = nameOverride ?: rawName.substringAfterLast('/')
         val path = if (dir != null) join(dir, rawName) else rawName
-        return Entry(name, path, type == 'd', type == 'l', link, size, mode, uid, gid, mtime)
+        val locked = if (myUid > 0 && type != 'l') lockedFor(mode, uid, gid, myUid) else false
+        return Entry(name, path, type == 'd', type == 'l', link, size, mode, uid, gid, mtime, locked)
+    }
+
+    private fun lsCmd(withN: String, plain: String): Shell.Result {
+        val r = Shell.exec(withN, root())
+        if (r.code == 0) return r
+        val o = r.out
+        // toybox ls may not know -n on some builds: retry without it.
+        if (o.contains("denied", true) || o.contains("No such", true) ||
+            o.contains("Not a directory", true) || o.contains("Not found", true)
+        ) return r
+        return Shell.exec(plain, root())
+    }
+
+    private fun parseLines(out: String, dir: String): List<Entry> {
+        val shared = dir == "/sdcard" || dir.startsWith("/sdcard/") || dir.startsWith("/storage") || dir.startsWith("/mnt")
+        val myUid = if (shared) -1 else Shell.effectiveUid()
+        return out.lines().mapNotNull { parseLsLine(it, dir, null, myUid) }
+            .filter { it.name != "." && it.name != ".." }
+            .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
     }
 
     fun list(path: String): ListResult {
-        if (!Shell.privileged()) return listDirect(path)
-        val r = Shell.exec("ls -lan ${q(path)}", root())
-        if (r.code != 0) {
+        if (Shell.privileged()) {
+            val r = lsCmd("ls -lan ${q(path)}", "ls -la ${q(path)}")
+            if (r.code == 0) return ListResult(parseLines(r.out, path))
             val direct = listDirect(path)
-            if (direct.error == null && direct.entries.isNotEmpty()) return direct
+            if (direct.error == null) return direct
+            Virtual.list(path)?.let { return it }
             val msg = r.out.lines().firstOrNull { it.contains("denied", true) || it.contains("No such", true) }
                 ?: r.out.ifBlank { "Không đọc được $path" }
             return ListResult(emptyList(), cleanError(msg))
         }
-        val out = r.out.lines().mapNotNull { parseLsLine(it, path) }
-            .filter { it.name != "." && it.name != ".." }
-            .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
-        return ListResult(out)
+        return listDirect(path)
     }
 
     private fun cleanError(s: String): String = s
         .replace("ls: ", "")
         .replace("Permission denied", "Không có quyền truy cập")
+        .replace("No such file or directory", "Không tồn tại")
+        .replace("Not a directory", "Không phải thư mục")
         .trim()
 
     private fun listDirect(path: String): ListResult {
@@ -146,9 +225,10 @@ object Fs {
 
     fun stat(path: String): Entry? {
         if (Shell.privileged()) {
-            val r = Shell.exec("ls -land ${q(path)}", root())
+            val r = lsCmd("ls -land ${q(path)}", "ls -lad ${q(path)}")
             if (r.code == 0) {
-                val e = parseLsLine(r.out.lines().firstOrNull { it.trim().isNotEmpty() } ?: "", null, path.substringAfterLast('/'))
+                val line = r.out.lines().firstOrNull { it.trim().isNotEmpty() } ?: ""
+                val e = parseLsLine(line, null, path.substringAfterLast('/'), Shell.effectiveUid())
                 if (e != null) return e.copy(path = path)
             }
         }
@@ -247,9 +327,9 @@ object Fs {
     }
 
     fun chown(path: String, owner: String, recursive: Boolean = false): Boolean {
-        if (!Shell.useRoot()) return false
+        if (!Shell.rootCapable()) return false
         val flag = if (recursive) "-R " else ""
-        return Shell.exec("chown $flag$owner ${q(path)}", true).code == 0
+        return Shell.exec("chown $flag$owner ${q(path)}", root()).code == 0
     }
 
     fun symlink(target: String, link: String): Boolean {

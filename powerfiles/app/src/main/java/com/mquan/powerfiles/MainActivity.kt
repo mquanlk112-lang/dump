@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,6 +167,7 @@ private sealed interface Dlg {
     data class Perm(val entry: Fs.Entry) : Dlg
     data class Preview(val path: String) : Dlg
     data class GoTo(val current: String) : Dlg
+    data class Locked(val entry: Fs.Entry) : Dlg
     data class Confirm(val title: String, val text: String, val action: () -> Unit) : Dlg
 }
 
@@ -191,6 +194,7 @@ private fun AppRoot() {
     var rootOk by remember { mutableStateOf(false) }
     var shizukuOk by remember { mutableStateOf(false) }
     var shizukuAlive by remember { mutableStateOf(false) }
+    var shizukuUid by remember { mutableStateOf(-1) }
     var preferRoot by remember { mutableStateOf(Shell.preferRoot) }
 
     fun say(lines: List<String>) {
@@ -213,14 +217,20 @@ private fun AppRoot() {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            val pair = withContext(Dispatchers.IO) { Shell.shizukuAlive() to Shell.shizukuGranted() }
-            shizukuAlive = pair.first
-            shizukuOk = pair.second
+            val info = withContext(Dispatchers.IO) {
+                val alive = Shell.shizukuAlive()
+                val granted = Shell.shizukuGranted()
+                val uid = if (granted) Shell.shizukuUid() else -1
+                Triple(alive, granted, uid)
+            }
+            shizukuAlive = info.first
+            shizukuOk = info.second
+            shizukuUid = info.third
             delay(1500)
         }
     }
 
-    LaunchedEffect(path, tick, privTick, rootOk, shizukuOk) {
+    LaunchedEffect(path, tick, privTick, rootOk, shizukuOk, shizukuUid) {
         loading = true
         val res = withContext(Dispatchers.IO) { Fs.list(path) }
         list = res
@@ -342,12 +352,19 @@ private fun AppRoot() {
     }
 
     val useRootNow = preferRoot && rootOk
+    val shizukuRootNow = shizukuOk && shizukuUid == 0
     val modeLabel = when {
         useRootNow -> "ROOT · uid 0"
+        shizukuRootNow -> "ROOT (Shizuku) · uid 0"
         shizukuOk -> "SHIZUKU · uid 2000"
         else -> "APP"
     }
     val privNow = useRootNow || shizukuOk
+    val effUid = when {
+        useRootNow -> 0
+        shizukuOk -> if (shizukuUid >= 0) shizukuUid else 2000
+        else -> -1
+    }
 
     BackHandler(enabled = archivePath != null || showPriv || showTerm || showApps) {
         when {
@@ -386,6 +403,8 @@ private fun AppRoot() {
                 shizukuAlive = shizukuAlive,
                 shizukuOk = shizukuOk,
                 preferRoot = preferRoot,
+                shizukuUid = shizukuUid,
+                effUid = effUid,
                 recheck = privTick,
                 onPreferRoot = {
                     preferRoot = it
@@ -425,7 +444,13 @@ private fun AppRoot() {
                 onPath = { path = it },
                 onRefresh = { tick++ },
                 onSelect = { toggle(it) },
-                onOpen = { openEntry(it) },
+                onOpen = { e ->
+                    if (e.locked && !Shell.rootCapable() && !Virtual.isVirtual(e.path)) {
+                        dlg = Dlg.Locked(e)
+                    } else {
+                        openEntry(e)
+                    }
+                },
                 onMenu = { dlg = Dlg.Menu(it) },
                 onClearSel = {
                     selected = emptySet()
@@ -566,6 +591,14 @@ private fun AppRoot() {
             tick++
         }
         is Dlg.Preview -> PreviewDialog(d.path) { dlg = null }
+        is Dlg.Locked -> LockedDialog(
+            d.entry,
+            onDismiss = { dlg = null },
+            onRetry = {
+                dlg = null
+                tick++
+            }
+        )
         is Dlg.GoTo -> InputDialog("Đi tới đường dẫn", d.current, confirm = "Đi", onDismiss = { dlg = null }) { v ->
             val p = v.trim()
             dlg = null
@@ -654,7 +687,7 @@ private fun EntryRow(
             Spacer(Modifier.width(4.dp))
         }
         Text(
-            if (e.isDir) "📁" else if (Archive.isArchive(e.name)) "🗜" else "📄",
+            if (e.locked) "🔒" else if (e.isDir) "📁" else if (Archive.isArchive(e.name)) "🗜" else "📄",
             fontSize = 19.sp
         )
         Spacer(Modifier.width(10.dp))
@@ -670,6 +703,7 @@ private fun EntryRow(
             val meta = buildList {
                 if (!e.isDir) add(fmtSize(e.size))
                 if (e.isLink && e.linkTarget != null) add("→ ${e.linkTarget}")
+                if (e.locked) add("cần Root")
                 if (e.mode.length >= 10) add(e.permOctal)
                 if (e.uid >= 0) add(ownerLabel(e.uid, e.gid))
                 if (e.mtime > 0) add(fmtTime(e.mtime))
@@ -751,6 +785,27 @@ private fun BrowserScreen(
             TextButton(onClick = onRefresh, contentPadding = PaddingValues(6.dp)) {
                 Text("⟳", fontSize = 18.sp, color = c.sub)
             }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("/sdcard", "/data", "/data/local/tmp", "/data/data", "/data/app", "/system").forEach { p ->
+                Chip(p) { onPath(p) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+
+        list?.note?.let { note ->
+            Text(
+                note,
+                color = c.sub,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
+            )
+            Spacer(Modifier.height(4.dp))
         }
 
         if (clip != null) {
@@ -843,6 +898,13 @@ private fun BrowserScreen(
                 Btn("Ứng dụng", Modifier.weight(1f), onClick = onApps)
             }
         }
+        Text(
+            "dev tele: toibivosinh",
+            color = c.sub,
+            fontSize = 10.sp,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -995,6 +1057,8 @@ private fun PrivilegeScreen(
     shizukuAlive: Boolean,
     shizukuOk: Boolean,
     preferRoot: Boolean,
+    shizukuUid: Int,
+    effUid: Int,
     recheck: Int,
     onPreferRoot: (Boolean) -> Unit,
     onRecheck: () -> Unit,
@@ -1004,7 +1068,12 @@ private fun PrivilegeScreen(
     val ctx = LocalContext.current
     val c = LocalUi.current
     var caps by remember { mutableStateOf<List<Pair<String, Boolean>>?>(null) }
+    var diag by remember { mutableStateOf<List<String>>(emptyList()) }
     val afa = Fs.isExternalStorageManager()
+
+    LaunchedEffect(rootOk, shizukuOk, preferRoot, shizukuUid, recheck) {
+        diag = withContext(Dispatchers.IO) { Shell.diagnostics() }
+    }
 
     LaunchedEffect(rootOk, shizukuOk, preferRoot, recheck, afa) {
         caps = withContext(Dispatchers.IO) {
@@ -1033,7 +1102,7 @@ private fun PrivilegeScreen(
             Column(Modifier.weight(1f)) {
                 Text("Quyền hệ thống", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (Shell.privileged()) "Đang chạy: ${Shell.modeLabel()}" else "Chưa có Shizuku / Root",
+                    if (Shell.privileged()) "Đang chạy: ${Shell.modeLabel()} · uid $effUid" else "Chưa có Shizuku / Root",
                     color = c.sub,
                     fontSize = 11.sp
                 )
@@ -1052,7 +1121,10 @@ private fun PrivilegeScreen(
                     Text(
                         when {
                             !shizukuAlive -> "Chưa chạy Shizuku. Cài Shizuku, bật bằng Wireless Debugging hoặc Root rồi mở lại app."
-                            shizukuOk -> "✓ Đã cấp quyền. App chạy lệnh bằng shell (uid 2000): vào được /data/local/tmp, /data/app, Android/data, dùng pm/am/cmd, đọc/ghi /sdcard kể cả thư mục hệ thống không cho app thường."
+                            shizukuOk && shizukuUid == 0 ->
+                                "✓ Đã cấp quyền. Shizuku đang chạy bằng ROOT (uid 0) — app có toàn quyền: /data/data, /data/system, /system, chown."
+                            shizukuOk ->
+                                "✓ Đã cấp quyền. Shizuku chạy uid 2000 (shell): vào được /data/local/tmp, /data/app, Android/data, chạy pm/am/cmd — nhưng KHÔNG đọc được /data/data (SELinux chặn). Muốn đọc /data/data: cấp Root cho app, hoặc khởi động lại Shizuku bằng Root (uid 0) trong app Shizuku."
                             else -> "Shizuku đang chạy nhưng chưa cấp quyền cho PowerFiles."
                         },
                         color = if (shizukuOk) c.accent else c.sub,
@@ -1162,6 +1234,32 @@ private fun PrivilegeScreen(
                 }
             }
 
+            Spacer(Modifier.height(10.dp))
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Chẩn đoán", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    if (diag.isEmpty()) {
+                        Text("Đang kiểm tra…", color = c.sub, fontSize = 11.sp)
+                    } else {
+                        diag.forEach {
+                            Text(
+                                it,
+                                color = c.text,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
@@ -1177,6 +1275,14 @@ private fun PrivilegeScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
                 ) { Text("Kiểm tra lại", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "PowerFiles 1.0.1 · dev tele: toibivosinh",
+                color = c.sub,
+                fontSize = 10.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -1222,9 +1328,9 @@ private fun TerminalScreen(onClose: () -> Unit) {
             }
             Text("Terminal", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (Shell.rootAvailable()) {
-                Chip(if (asRoot) "ROOT uid 0" else "SHIZUKU uid 2000", active = true) { asRoot = !asRoot }
+                Chip(if (asRoot) "ROOT uid 0" else "SHIZUKU uid ${Shell.effectiveUid()}", active = true) { asRoot = !asRoot }
             } else {
-                Chip("SHIZUKU uid 2000", active = Shell.shizukuGranted(), onClick = {})
+                Chip("SHIZUKU uid ${Shell.effectiveUid()}", active = Shell.shizukuGranted(), onClick = {})
             }
         }
         HorizontalDivider(color = c.divider)
@@ -1604,7 +1710,7 @@ private fun PermDialog(e: Fs.Entry, onDismiss: () -> Unit, onDone: (List<String>
                             else lines += "✗ chmod thất bại (cần Shizuku/Root)"
                         }
                         if (owner.isNotBlank()) {
-                            if (Shell.useRoot()) {
+                            if (Shell.rootCapable()) {
                                 if (Fs.chown(e.path, owner.trim(), rec)) lines += "✓ chown ${owner.trim()} ${e.path}"
                                 else lines += "✗ chown thất bại"
                             } else {
@@ -1703,5 +1809,71 @@ private fun PreviewDialog(path: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Đóng", color = c.accent) } }
+    )
+}
+
+@Composable
+private fun LockedDialog(e: Fs.Entry, onDismiss: () -> Unit, onRetry: () -> Unit) {
+    val ctx = LocalContext.current
+    val c = LocalUi.current
+    val uid = Shell.effectiveUid()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.card,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("🔒 Cần quyền Root", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(e.path, color = c.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Quyền ${e.mode} (${e.permOctal})" +
+                        (if (e.uid >= 0) " · chủ ${ownerLabel(e.uid, e.gid)} (${e.uid})" else ""),
+                    color = c.sub,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Uid hiện tại: $uid. " + if (uid == 0) {
+                        "Đã là root nhưng SELinux vẫn chặn đường dẫn này."
+                    } else {
+                        "Shizuku chạy uid 2000 nên bị DAC/SELinux chặn thư mục này — chỉ Root uid 0 đọc được."
+                    },
+                    color = c.sub,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Cách mở:\n" +
+                        "• Máy đã root (Magisk/KernelSU/APatch): cấp quyền su cho PowerFiles rồi bấm \"Kiểm tra lại\" ở màn Quyền hệ thống.\n" +
+                        "• Hoặc mở app Shizuku → khởi động lại bằng Root (Start via root) → Shizuku chạy uid 0, app tự dùng toàn quyền.",
+                    color = c.sub,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = { onRetry() }) {
+                    Text("Thử lại ngay", color = c.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val ok = try {
+                    val i = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                    if (i != null) {
+                        ctx.startActivity(i)
+                        true
+                    } else {
+                        false
+                    }
+                } catch (t: Throwable) {
+                    false
+                }
+                if (ok) onDismiss()
+            }) { Text("Mở Shizuku", color = c.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng", color = c.sub) } }
     )
 }

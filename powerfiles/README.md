@@ -1,5 +1,7 @@
 # PowerFiles
 
+> dev tele: **toibivosinh**
+
 Quản lý file + nén/giải nén kiểu ZArchiver, nhưng leo thang quyền qua **Shizuku (uid 2000)** hoặc **Root (uid 0)** để đọc/ghi những chỗ app thường và ZArchiver không vào được.
 
 ## 3 tầng quyền
@@ -14,6 +16,23 @@ Bật Shizuku: cài app Shizuku → khởi động bằng Wireless Debugging ho�
 Có `su` (Magisk/KernelSU/APatch) thì app tự dùng uid 0 (tắt được bằng công tắc **Ưu tiên Root khi có**).
 
 Màn **Quyền hệ thống** còn có bảng test thật (`/sdcard`, `/sdcard/Android/data`, `/data/local/tmp`, `/data/app`, `/data/data`, `/data/system`, `/system`) — hiện ✔/✘ đúng theo máy, không đoán.
+
+## Xem /data bằng Shizuku — cái gì được, cái gì không
+
+`/data` là `771 system:system` nên shell uid 2000 chỉ có quyền đi qua (`x`), không có `r` → `ls /data` bị từ chối. App không báo lỗi trắng mà dựng **danh sách tổng hợp**:
+
+| Đường dẫn | Cách lấy | Vào được bằng Shizuku? |
+|---|---|---|
+| `/data` | danh sách con AOSP/OEM, `ls -ld` từng mục | `local`, `local/tmp` ✔; `system`, `misc`… 🔒 |
+| `/data/app` | `pm list packages -f` → thư mục `~~hash==` thật | ✔ đọc được APK bên trong |
+| `/data/data`, `/data/user/0` | `pm list packages -U` (có uid) → từng app | 🔒 (trừ khi có Root uid 0) |
+| `/data/user` | `am get-current-user` | 🔒 |
+
+Mục không đọc được hiện **🔒 kèm "cần Root"**; bấm vào có hộp thoại giải thích uid hiện tại + quyền file + 2 cách mở: cấp `su` cho app, hoặc khởi động lại Shizuku bằng Root (`Start via root`) — khi đó `Shizuku.getUid()` trả 0, app tự nhận là **ROOT (Shizuku) · uid 0** và đọc được `/data/data`.
+
+Màn **Quyền hệ thống** có thêm thẻ **Chẩn đoán**: app uid, Shizuku uid + SELinux context, `su` có/không, `id`, `getenforce`, lỗi thật của `ls /data/data`. Gửi nguyên thẻ này là biết ngay vì sao bị chặn.
+
+Lưu ý: không có cách nào đọc `/data/data` của app khác chỉ với shell uid 2000 — đó là biên SELinux/DAC của Android, không phải app thiếu quyền.
 
 ## Tính năng
 

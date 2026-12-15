@@ -13,8 +13,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Runs commands in three tiers:
  *  - uid 0 through `su` (full root, deepest),
- *  - uid 2000 through Shizuku (shell — no root needed, but can read/write places the
- *    app itself cannot, e.g. /data/local/tmp, /data/app, Android/data, run pm/am/cmd),
+ *  - Shizuku (shell uid 2000 when started by ADB, or uid 0 when Shizuku itself was started by root),
  *  - the app's own uid when neither is available.
  */
 object Shell {
@@ -40,13 +39,18 @@ object Shell {
     private fun detectRoot(): Boolean {
         val known = listOf(
             "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
-            "/system/sbin/su", "/debug_ramdisk/su", "/data/adb/ksu/bin/su"
+            "/system/sbin/su", "/debug_ramdisk/su", "/data/adb/ksu/bin/su",
+            "/data/adb/ap/bin/su", "/data/adb/magisk/su"
         )
         val exists = known.any { File(it).exists() } ||
             runLocal(arrayOf("sh", "-c", "command -v su"), 3000).out.isNotBlank()
         if (!exists) return false
-        val r = runLocal(arrayOf("su", "-c", "id"), 6000)
-        return r.code == 0 && r.out.contains("uid=0")
+        // Superuser apps show a prompt on first call, so allow plenty of time.
+        for (cmd in listOf(arrayOf("su", "-c", "id"), arrayOf("su", "0", "id"))) {
+            val r = runLocal(cmd, 20_000)
+            if (r.code == 0 && r.out.contains("uid=0")) return true
+        }
+        return false
     }
 
     fun runLocal(cmd: Array<String>, timeoutMs: Long = 8000): Result {
@@ -87,13 +91,35 @@ object Shell {
         false
     }
 
+    /** Real uid of the Shizuku server: 0 when Shizuku was started by root, 2000 when started via ADB. */
+    fun shizukuUid(): Int = try {
+        if (shizukuAlive() && shizukuGranted()) Shizuku.getUid() else -1
+    } catch (t: Throwable) {
+        -1
+    }
+
+    fun shizukuContext(): String = try {
+        if (shizukuAlive() && shizukuGranted()) Shizuku.getSELinuxContext() ?: "?" else "?"
+    } catch (t: Throwable) {
+        "?"
+    }
+
     /** Root (su) is used when allowed and present, otherwise Shizuku. */
     fun useRoot(): Boolean = preferRoot && rootAvailable()
 
-    fun privileged(): Boolean = useRoot() || shizukuGranted()
+    /** True when we can act as uid 0: via su, or a Shizuku server that was started by root. */
+    fun rootCapable(): Boolean = useRoot() || (shizukuGranted() && shizukuUid() == 0)
+
+    fun privileged(): Boolean = rootCapable() || shizukuGranted()
+
+    fun effectiveUid(): Int = when {
+        useRoot() -> 0
+        shizukuGranted() -> shizukuUid().let { if (it >= 0) it else 2000 }
+        else -> android.os.Process.myUid()
+    }
 
     fun modeLabel(): String = when {
-        useRoot() -> "ROOT · uid 0"
+        effectiveUid() == 0 -> if (useRoot()) "ROOT · uid 0" else "ROOT (Shizuku) · uid 0"
         shizukuGranted() -> "SHIZUKU · uid 2000"
         else -> "APP"
     }
@@ -249,5 +275,25 @@ object Shell {
     fun execScript(script: String, root: Boolean): Result {
         val b64 = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
         return exec("echo $b64 | base64 -d | sh", root)
+    }
+
+    /** Human-readable dump shown in the privilege screen to explain what is blocked and why. */
+    fun diagnostics(): List<String> {
+        val out = mutableListOf<String>()
+        out += "App uid: ${android.os.Process.myUid()}"
+        out += "Shizuku: " + when {
+            !shizukuAlive() -> "không thấy binder"
+            !shizukuGranted() -> "có binder, chưa cấp quyền"
+            else -> "uid ${shizukuUid()} · SELinux ${shizukuContext()}"
+        }
+        out += "su: " + (if (rootAvailable()) "có" else "không") + " · ưu tiên root: $preferRoot"
+        if (privileged()) {
+            val r = useRoot()
+            out += "id: " + exec("id", r).out.take(180)
+            out += "getenforce: " + exec("getenforce", r).out.take(40)
+            val ls = exec("ls -ld /data/data 2>&1; ls /data/data 2>&1 | head -2", r)
+            out += "/data/data: " + ls.out.lines().take(3).joinToString(" | ").take(260)
+        }
+        return out
     }
 }

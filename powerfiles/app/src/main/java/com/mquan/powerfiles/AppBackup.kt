@@ -39,12 +39,12 @@ object AppBackup {
     }
 
     fun backupData(pkg: String, onLog: (String) -> Unit): Boolean {
-        if (!Shell.useRoot()) {
-            onLog("✗ Sao lưu dữ liệu cần Root (Shizuku uid 2000 không đọc được /data/data)")
+        if (!Shell.rootCapable()) {
+            onLog("✗ Sao lưu dữ liệu cần Root uid 0 (Shizuku uid 2000 không đọc được /data/data)")
             return false
         }
         val out = File(destDir(), "$pkg-data.tar.gz")
-        val r = Shell.exec("tar -czf ${Fs.q(out.absolutePath)} -C /data/data ${Fs.q(pkg)}", true)
+        val r = Shell.exec("tar -czf ${Fs.q(out.absolutePath)} -C /data/data ${Fs.q(pkg)}", Shell.useRoot())
         if (r.code == 0) {
             onLog("✓ Data $pkg → ${out.absolutePath} (${fmtSize(out.length())})")
             return true
