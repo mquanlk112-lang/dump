@@ -47,7 +47,7 @@ object ThemeApply {
     fun findStore(asRoot: Boolean): Store? {
         for (pkg in CANDIDATES) {
             val dump = Shell.exec("dumpsys package $pkg 2>/dev/null | grep -i 'ThemeApplyService' | head -n 12", asRoot).out
-            val component = Regex("${'$'}{Regex.escape(pkg)}/[A-Za-z0-9_.$]+ThemeApplyService")
+            val component = Regex("${Regex.escape(pkg)}/[A-Za-z0-9_.$]+ThemeApplyService")
                 .find(dump)?.value
             if (component != null) return Store(pkg, component)
 
@@ -135,29 +135,29 @@ object ThemeApply {
 
         // 3) permissions + freezer + wake. Always restore the previous global setting,
         // including early returns and exceptions during ThemeApplyService execution.
-        sh("appops set ${'undefined'} MANAGE_EXTERNAL_STORAGE allow")
+        sh("appops set ${store.pkg} MANAGE_EXTERNAL_STORAGE allow")
         val prevFreezer = sh("settings get global cached_apps_freezer").out.trim()
         var ok = false
         var last = ""
         try {
             sh("settings put global cached_apps_freezer disabled")
             sh("input keyevent KEYCODE_WAKEUP")
-            sh("am force-stop ${'undefined'}")
+            sh("am force-stop ${store.pkg}")
             sh("logcat -c 2>/dev/null")
             Thread.sleep(800)
 
             // 4) Deliver the package. A non-zero shell exit is a failed start, not an accepted apply.
-            val start = sh("am startservice -n ${'undefined'} --es THEME_PATH '$dest'")
+            val start = sh("am startservice -n ${store.service} --es THEME_PATH '$dest'")
             val startText = start.out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" | ")
             if (start.code != 0 || startText.contains("Error", true) ||
                 startText.contains("Exception", true) || startText.contains("not found", true)) {
-                log("✗ Theme Store từ chối lệnh áp dụng: ${'$'}{startText.take(200).ifBlank { "exit=${'$'}{start.code}" }}")
+                log("✗ Theme Store từ chối lệnh áp dụng: ${startText.take(200).ifBlank { "exit=${start.code}" }}")
                 return out
             }
-            log("• Đã gửi lệnh áp dụng${'$'}{if (startText.isNotBlank()) ": ${'$'}{startText.take(120)}" else ""}")
+            log("• Đã gửi lệnh áp dụng${if (startText.isNotBlank()) ": ${startText.take(120)}" else ""}")
 
             // 5) Wait for ColorOS to finish (large themes may take several minutes).
-            val uid = sh("stat -c %u /data/data/${'undefined'} 2>/dev/null").out.trim()
+            val uid = sh("stat -c %u /data/data/${store.pkg} 2>/dev/null").out.trim()
             val deadline = System.currentTimeMillis() + WAIT_MS
             var tick = 0
             while (System.currentTimeMillis() < deadline) {
@@ -177,7 +177,7 @@ object ThemeApply {
                         break
                     }
                     if (tail.contains("ThemeOSVersion is diff")) {
-                        log("• Theme Store báo lệch EditorVersion: ${'$'}{tail.lineSequence().last().trim().take(140)}")
+                        log("• Theme Store báo lệch EditorVersion: ${tail.lineSequence().last().trim().take(140)}")
                         break
                     }
                 }
