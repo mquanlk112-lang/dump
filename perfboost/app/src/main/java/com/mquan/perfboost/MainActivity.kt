@@ -1186,7 +1186,7 @@ private fun OppoThemeCard(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
             ) {
-                Text("Chọn file .theme OPPO", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Chọn file .theme / .mtz", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
 
             if (themes.isEmpty()) {
