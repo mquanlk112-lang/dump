@@ -263,8 +263,8 @@ class MtzToOppoTest {
             "fancy_icons/com.android.calendar/Calendar_1.png" to "DAY1".toByteArray(),
             "fancy_icons/com.android.calendar/Calendar_15.png" to "DAY15".toByteArray(),
             "fancy_icons/com.android.calendar/manifest.xml" to
-                "<Icon><Image srcExp=\"'Calendar_'+#date+'.png'\"/>" +
-                "<DateTime x=\"120\" y=\"58\" color=\"#ff0081ff\" size=\"39\" format=\"E\" fontFamily=\"mipro-bold\"/></Icon>".toByteArray()
+                ("<Icon><Image srcExp=\"'Calendar_'+#date+'.png'\"/>" +
+                "<DateTime x=\"120\" y=\"58\" color=\"#ff0081ff\" size=\"39\" format=\"E\" fontFamily=\"mipro-bold\"/></Icon>").toByteArray()
         )
         val src = mtz(
             listOf(
