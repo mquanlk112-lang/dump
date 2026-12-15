@@ -2,6 +2,15 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.1.2 — sửa / khôi phục Theme Store Global
+
+- Thêm mục **Sửa Theme Store** dùng Root hoặc Shizuku.
+- Tự dò đúng gói Theme Store OPPO/ColorOS đã cài.
+- Nếu gói đó là ứng dụng hệ thống có bản cập nhật, gọi Package Manager để gỡ riêng bản cập nhật và quay về APK nằm trong ROM; sau đó xóa dữ liệu/cache của Theme Store ở user hiện tại.
+- Nếu gói không phải ứng dụng hệ thống, chỉ xóa dữ liệu/cache của gói đó; không tự gỡ APK hoặc cài một bản không rõ nguồn.
+- Có hộp xác nhận cảnh báo đăng xuất và xóa theme đã tải. Không đụng đến dữ liệu ứng dụng khác.
+- Ghi log riêng cho trường hợp rollback không được xác nhận, không giả báo thành công.
+
 ## 2.1.1 — sửa luồng chuyển MTZ và áp dụng theme
 
 - Nhận diện thành phần `icons` / `lockscreen` không phân biệt chữ hoa-thường, kể cả dạng thư mục hoặc file ZIP lồng.
@@ -167,7 +176,7 @@ app/src/main/java/com/mquan/perfboost/
 ├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
 ├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
 ├── ThemePatch.kt    # sửa themeInfo.xml trước khi áp dụng: EditorVersion, UUID, packageInfo, resolution
-├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng
+├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng\n├── ThemeStoreRepair.kt # rollback bản cập nhật Theme Store hệ thống + xóa data/cache riêng
 ├── Ios17.kt         # theme iOS 17: sinh hình nền, squircle icon, dựng .theme, renderer live wallpaper
 ├── Ios17PreviewActivity.kt # màn hình xem trước iOS 17 (Compose)
 └── MainActivity.kt  # giao diện Jetpack Compose (Material 3, dark)
