@@ -174,6 +174,9 @@ fun BoostScreen() {
     var miuiThemes by remember { mutableStateOf(listOf<MiuiTheme.Theme>()) }
     var selTheme by remember { mutableStateOf<String?>(null) }
     var wallpaperFor by remember { mutableStateOf<MiuiTheme.Theme?>(null) }
+    var oppoThemes by remember { mutableStateOf(listOf<OppoTheme.Theme>()) }
+    var selOppo by remember { mutableStateOf<String?>(null) }
+    var oppoWallpaperFor by remember { mutableStateOf<OppoTheme.Theme?>(null) }
     var showTempInfo by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
@@ -183,13 +186,15 @@ fun BoostScreen() {
         if (uri != null && !busy) {
             busy = true
             scope.launch {
-                val (lines, themes) = withContext(Dispatchers.IO) {
+                val (lines, themes, oppo) = withContext(Dispatchers.IO) {
                     val l = ThemeEngine.importAny(ctx, uri)
-                    l to MiuiTheme.loadAll(ctx)
+                    Triple(l, MiuiTheme.loadAll(ctx), OppoTheme.loadAll(ctx))
                 }
                 logs = (logs + lines).takeLast(80)
                 miuiThemes = themes
+                oppoThemes = oppo
                 if (themes.isNotEmpty() && themes.none { it.localId == selTheme }) selTheme = themes.first().localId
+                if (oppo.isNotEmpty()) selOppo = oppo.first().id
                 busy = false
                 tick++
             }
@@ -233,6 +238,8 @@ fun BoostScreen() {
         overlays = withContext(Dispatchers.IO) { ThemeEngine.listOverlays() }
         installedOverlays = ThemeEngine.installedByApp(ctx)
         miuiThemes = withContext(Dispatchers.IO) { MiuiTheme.loadAll(ctx) }
+        oppoThemes = withContext(Dispatchers.IO) { OppoTheme.loadAll(ctx) }
+        if (oppoThemes.isNotEmpty() && oppoThemes.none { it.id == selOppo }) selOppo = oppoThemes.first().id
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -550,6 +557,19 @@ fun BoostScreen() {
                 }
             }
             Spacer(Modifier.height(10.dp))
+            OppoThemeCard(
+                themes = oppoThemes,
+                selected = selOppo,
+                busy = busy,
+                root = root,
+                onPick = { themePicker.launch(arrayOf("*/*")) },
+                onSelect = { selOppo = it },
+                onApplyTheme = { t -> run { OppoTheme.openInThemeStore(ctx, t) } },
+                onWallpaper = { oppoWallpaperFor = it },
+                onApplyFont = { t -> run { FontEngine.apply(ctx, t.title, File(t.font!!)) } },
+                onExportIcons = { t -> run { listOf(OppoTheme.exportIcons(ctx, t)) } }
+            )
+            Spacer(Modifier.height(10.dp))
             MiuiThemeCard(
                 themes = miuiThemes,
                 selected = selTheme,
@@ -616,50 +636,101 @@ fun BoostScreen() {
     }
 
     wallpaperFor?.let { theme ->
-        AlertDialog(
-            onDismissRequest = { wallpaperFor = null },
-            containerColor = c.card,
-            shape = RoundedCornerShape(26.dp),
-            title = { Text("Đặt hình nền", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    if (theme.liveDay != null) {
-                        TextButton(onClick = {
-                            wallpaperFor = null
-                            run { LiveWallpaper.set(ctx, theme) }
-                        }) {
-                            Text("Hình nền động (day/night + dock như gốc)", color = c.accent, fontSize = 15.sp)
-                        }
-                    }
-                    listOf("Màn hình chính" to 1, "Màn hình khóa" to 2, "Cả hai" to 0).forEach { (label, target) ->
-                        TextButton(onClick = {
-                            wallpaperFor = null
-                            run { MiuiTheme.setWallpaper(ctx, File(theme.wallpaper!!), target) }
-                        }) {
-                            Text(label, color = c.accent, fontSize = 15.sp)
-                        }
-                    }
-                    Text(
-                        "Hình nền động cần ColorOS cho chọn WallpaperService của app (nếu không thấy, mở Cài đặt > Hình nền > Hình nền động > PerfBoost). ColorOS có ROM chặn đặt màn hình khóa trực tiếp — khi đó dùng dòng dưới.",
-                        color = c.sub,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp
-                    )
+        WallpaperDialog(
+            home = theme.wallpaper,
+            lock = null,
+            liveDay = theme.liveDay,
+            onDismiss = { wallpaperFor = null },
+            onLive = { run { LiveWallpaper.set(ctx, theme) } },
+            onSet = { file, target -> run { MiuiTheme.setWallpaper(ctx, file, target) } },
+            onPicker = { file -> run { listOf(MiuiTheme.openWallpaperPicker(ctx, file)) } }
+        )
+    }
+    oppoWallpaperFor?.let { theme ->
+        WallpaperDialog(
+            home = theme.wallpaper,
+            lock = theme.lockWallpaper,
+            liveDay = null,
+            onDismiss = { oppoWallpaperFor = null },
+            onLive = null,
+            onSet = { file, target -> run { Wallpapers.setWallpaper(ctx, file, target) } },
+            onPicker = { file -> run { listOf(Wallpapers.openWallpaperPicker(ctx, file)) } }
+        )
+    }
+}
+
+@Composable
+private fun WallpaperDialog(
+    home: String?,
+    lock: String?,
+    liveDay: String?,
+    onDismiss: () -> Unit,
+    onLive: (() -> Unit)?,
+    onSet: (File, Int) -> Unit,
+    onPicker: (File) -> Unit
+) {
+    val c = LocalUi.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.card,
+        shape = RoundedCornerShape(26.dp),
+        title = { Text("Đặt hình nền", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                if (liveDay != null && onLive != null) {
                     TextButton(onClick = {
-                        wallpaperFor = null
-                        run { listOf(MiuiTheme.openWallpaperPicker(ctx, File(theme.wallpaper!!))) }
+                        onDismiss()
+                        onLive()
+                    }) {
+                        Text("Hình nền động (day/night + dock như gốc)", color = c.accent, fontSize = 15.sp)
+                    }
+                }
+                if (home != null) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onSet(File(home), 1)
+                    }) {
+                        Text("Màn hình chính", color = c.accent, fontSize = 15.sp)
+                    }
+                }
+                if (lock != null) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onSet(File(lock), 2)
+                    }) {
+                        Text("Màn hình khóa", color = c.accent, fontSize = 15.sp)
+                    }
+                }
+                if (home != null) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onSet(File(home), 0)
+                    }) {
+                        Text("Cả hai", color = c.accent, fontSize = 15.sp)
+                    }
+                }
+                Text(
+                    "Hình nền động cần ColorOS cho chọn WallpaperService của app (nếu không thấy, mở Cài đặt > Hình nền > Hình nền động > PerfBoost). ColorOS có ROM chặn đặt màn hình khóa trực tiếp — khi đó dùng dòng dưới.",
+                    color = c.sub,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+                if (home != null) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onPicker(File(home))
                     }) {
                         Text("Mở trình đặt hình nền của máy", color = c.accent, fontSize = 15.sp)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { wallpaperFor = null }) {
-                    Text("Hủy", color = c.sub, fontSize = 14.sp)
-                }
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Hủy", color = c.sub, fontSize = 14.sp)
+            }
+        }
+    )
 }
 
 @Composable
@@ -947,6 +1018,174 @@ private fun Badge(text: String, color: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun OppoThemeCard(
+    themes: List<OppoTheme.Theme>,
+    selected: String?,
+    busy: Boolean,
+    root: Boolean,
+    onPick: () -> Unit,
+    onSelect: (String) -> Unit,
+    onApplyTheme: (OppoTheme.Theme) -> Unit,
+    onWallpaper: (OppoTheme.Theme) -> Unit,
+    onApplyFont: (OppoTheme.Theme) -> Unit,
+    onExportIcons: (OppoTheme.Theme) -> Unit
+) {
+    val c = LocalUi.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        shape = RoundedCornerShape(26.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text(
+                "Theme OPPO (.theme) làm riêng cho ColorOS. Mở bằng Theme Store để dùng cả theme " +
+                    "(khóa màn hình OPPO, status bar, launcher, icon...). App còn tách sẵn: hình nền " +
+                    "chính + khóa, font (module root hoặc lưu .ttf), icon pack (xuất .zip) và ảnh xem trước.",
+                color = c.sub,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onPick,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+            ) {
+                Text("Chọn file .theme OPPO", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (themes.isEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Chưa nhập theme OPPO nào.", color = c.sub, fontSize = 12.sp)
+                return@Column
+            }
+
+            Spacer(Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                themes.forEach { t ->
+                    HzChip(t.title, t.id == selected) { onSelect(t.id) }
+                }
+            }
+
+            val theme = themes.firstOrNull { it.id == selected } ?: themes.first()
+            Spacer(Modifier.height(14.dp))
+            Text(
+                theme.title,
+                color = c.text,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listOf(
+                    theme.author,
+                    theme.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                    theme.source
+                ).filter { !it.isNullOrBlank() }.joinToString(" · "),
+                color = c.sub,
+                fontSize = 11.sp
+            )
+
+            if (theme.previews.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    theme.previews.take(3).forEach { p ->
+                        ThemeThumb(p, Modifier.width(78.dp).height(158.dp))
+                    }
+                }
+            }
+
+            if (theme.desc.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    theme.desc,
+                    color = c.sub,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Có trong theme: " + theme.components.take(10).joinToString(", ") { codeLabel(it) } +
+                    if (theme.components.size > 10) "…" else "",
+                color = c.sub,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+            if (theme.resolutions.isNotEmpty()) {
+                Text(
+                    "Độ phân giải: " + theme.resolutions.joinToString(", "),
+                    color = c.sub,
+                    fontSize = 11.sp
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = { onApplyTheme(theme) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+            ) {
+                Text("Mở Theme Store (áp dụng cả theme)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (theme.wallpaper != null || theme.lockWallpaper != null || theme.font != null || theme.icons != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (theme.wallpaper != null || theme.lockWallpaper != null) {
+                        Button(
+                            onClick = { onWallpaper(theme) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                        ) {
+                            Text("Hình nền", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (theme.font != null) {
+                        Button(
+                            onClick = { onApplyFont(theme) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                        ) {
+                            Text(if (root) "Áp dụng font" else "Lưu font", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (theme.icons != null) {
+                        Button(
+                            onClick = { onExportIcons(theme) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                        ) {
+                            Text("Lưu icon", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun MiuiThemeCard(
     themes: List<MiuiTheme.Theme>,
     selected: String?,
@@ -1107,7 +1346,12 @@ private fun codeLabel(code: String): String = when (code) {
     "framework" -> "màu hệ thống"
     "clock_2x4" -> "widget đồng hồ"
     "tools" -> "script theme"
-    else -> code
+    "assets" -> "asset hệ thống"
+    "com.oppo.launcher" -> "launcher"
+    "com.android.systemui" -> "system UI"
+    "picture" -> "ảnh xem trước"
+    "theme-widget" -> "widget"
+    else -> if (code.startsWith("com.")) code.removePrefix("com.") else code
 }
 
 @Composable

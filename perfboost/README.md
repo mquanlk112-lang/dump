@@ -14,6 +14,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
 - **Cấp quyền Root:** nút gọi `su -c id` để bật hộp thoại superuser của manager (khi su/temp root đã có), và tự dò tool temp root đã cài (Help Root, GhostLock, DirtyFrag...) để mở nhanh.
 - **Theme dạng file (RRO):** chọn file `.apk` overlay hoặc `.zip` chứa nhiều overlay APK → cài bằng `pm install -S` qua Shizuku, bật bằng `cmd overlay enable --user 0`; danh sách overlay người dùng có switch bật/tắt, nút **Gỡ đã cài**. Chạy trên ColorOS/OPPO (Android 11+), không cần root.
+- **Theme OPPO (.theme):** đọc theme làm riêng cho ColorOS (OPPO Theme Store / designer): tên, tác giả, mô tả, ảnh xem trước, **hình nền chính + khóa màn hình**, nền khóa `lockstyle`, font, icon pack; nút **Mở Theme Store** gửi file `.theme` sang Theme Store để hiện trang xem trước và bấm **Dùng thử / Áp dụng** (cách duy nhất để ColorOS nạp phần khóa màn hình OPPO, status bar, launcher, system UI). Không cần root.
 - **Theme Xiaomi/HyperOS (.mtz / backup Theme Manager):** đọc file `.mtz` hoặc bản sao lưu `.bak`/`.zip` của `com.android.thememanager` → lấy tên/tác giả/mô tả + ảnh preview, **hình nền** (đặt trực tiếp hoặc qua trình đặt hình nền của máy), **font** (module root nếu có root, không thì lưu `.ttf`) và **icon pack** (xuất `.zip`). Không cần root hay Shizuku cho phần đọc file.
 - **Hình nền động (miwallpaper):** dựng lại hiệu ứng của theme Xiaomi bằng `WallpaperService` của app — ảnh day/night cross-fade theo giờ (06:00–18:00 là ngày, có hiệu ứng mờ dần 1.5s khi đổi), dock kính mờ ở đáy (blur vùng ảnh phía sau + tint trắng 20% + viền sáng, đúng tỉ lệ 1040×274 / radius 100 / cách đáy 90 trên khung 1080×2400), parallax nhẹ khi vuốt trang. Đặt bằng `ACTION_CHANGE_LIVE_WALLPAPER` → ColorOS hiện màn hình xem trước, bấm Áp dụng.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
@@ -51,6 +52,18 @@ Card **Theme** nhận thêm 2 loại file của Xiaomi và tách phần dùng đ
   - **Icon pack**: xuất `.zip` (PNG theo package trong `fancy_icons/<pkg>/h.png`) vào `Download/PerfBoost/` — ColorOS launcher không nhận icon pack ngoài, chỉ dùng được với launcher bên thứ ba.
 - **Hình nền động**: `miwallpaper` là script engine MAML của MIUI (`manifest.xml` với biến, biểu thức, blur group) — không chạy được ngoài HyperOS, nên app vẽ lại phần nhìn thấy được của layout đó (day/night + dock kính mờ) bằng `WallpaperService` thuần Android. Đổi ngày/đêm theo giờ máy (06:00–18:00), không có dữ liệu bình minh/hoàng hôn như binder thời tiết của MIUI.
 - Không áp được trên ColorOS: khóa màn hình MAML (`lockstyle`, 35 MB XML + ảnh), `statusbar`, `systemui`, `launcher`, widget `clock_2x4`, `miwallpaper` (hình nền động) — đều là resource của engine MIUI/HyperOS.
+
+## Theme OPPO (.theme)
+
+File `.theme` là theme làm riêng cho ColorOS (từ OPPO Theme Store hoặc designer làm bằng OPPO Theme Editor). App nhận file này và:
+
+- Đọc `themeInfo.xml` (hoặc `description.xml`): tên (`Summary`), tác giả, mô tả, phiên bản, `UUID`/`PackageName`, danh sách thành phần (`packageInfo`), độ phân giải hỗ trợ.
+- Lấy ảnh xem trước trong `picture/res/drawable-xxhdpi-*` — chọn đúng thư mục độ phân giải gần với màn hình máy.
+- Tách `wallpaper` (zip con): `oppo_default_wallpaper` (màn hình chính) và `oppo_default_keyguard_wallpaper` (màn hình khóa), chọn thư mục độ phân giải gần nhất.
+- Tách nền khóa màn hình từ `lockscreen/lockstyle` → `advance/bg_<tỉ lệ>.jpg` (2400×1080 → `bg_20x9.jpg`), nhận biết `advance/manifest.xml` (khóa màn hình OPPO).
+- Tách font (`fonts`) → module root hoặc lưu `.ttf`; icon pack (`icons`) → xuất `.zip`.
+- **Mở Theme Store**: gửi file `.theme` sang Theme Store của OPPO (`com.heytap.themestore`, action `com.oplus.themestore.action.PREVIEW_THEME` / `oppo.intent.action.OPPO_PREVIEW_THEME` của `ThemeDetailActivity`) để hiện trang xem trước rồi bấm **Dùng thử / Áp dụng**. Đây là cách duy nhất để ColorOS nạp phần khóa màn hình (engine `lockstyle`), status bar, launcher, system UI của theme. Nếu máy không gọi được Theme Store, app lưu file vào `Download/PerfBoost/` và hướng dẫn mở bằng File Manager → chọn Theme Store.
+- Theme chỉ có widget (`theme-widget/`) vẫn nhập được — dùng **Mở Theme Store** để cài widget pack.
 
 ## Yêu cầu
 

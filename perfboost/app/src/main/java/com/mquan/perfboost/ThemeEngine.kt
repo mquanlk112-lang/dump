@@ -108,7 +108,7 @@ object ThemeEngine {
             when {
                 magic.startsWith("MIUI") -> MiuiTheme.importBackup(ctx, tmp)
                 magic.startsWith("PK") -> classifyZip(ctx, tmp)
-                else -> listOf("✗ Không nhận dạng được file theme (cần .apk RRO, .mtz, hoặc backup Theme Manager)")
+                else -> listOf("✗ Không nhận dạng được file theme (cần .apk RRO, .mtz, backup Theme Manager hoặc .theme OPPO)")
             }
         } catch (t: Throwable) {
             listOf("✗ Lỗi khi đọc file: ${t.message}")
@@ -122,6 +122,15 @@ object ThemeEngine {
             ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
         } catch (t: Throwable) {
             return listOf("✗ File zip lỗi: ${t.message}")
+        }
+
+        // OPPO ColorOS theme package (.theme): themeInfo.xml at the root, or the OPPO
+        // lockstyle / picture folders that only exist in OPPO themes.
+        if (names.any { it.equals("themeInfo.xml", true) } ||
+            names.any { it == "lockscreen/lockstyle" } ||
+            names.any { it.startsWith("picture/res/") }
+        ) {
+            return OppoTheme.importTheme(ctx, file)
         }
 
         // Xiaomi theme package
@@ -161,8 +170,8 @@ object ThemeEngine {
             val nested = names.filter { it.endsWith(".apk", true) }
             if (nested.isEmpty()) {
                 return listOf(
-                    "✗ File không phải overlay APK, .mtz hay backup Xiaomi",
-                    "  (cần .apk RRO, .zip chứa .apk, .mtz hoặc backup Theme Manager)"
+                    "✗ File không phải overlay APK, .mtz, .theme OPPO hay backup Xiaomi",
+                    "  (cần .apk RRO, .zip chứa .apk, .mtz, .theme hoặc backup Theme Manager)"
                 )
             }
             val dir = File(ctx.cacheDir, "theme_pack").apply {
