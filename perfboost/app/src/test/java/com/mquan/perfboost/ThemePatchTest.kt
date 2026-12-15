@@ -107,11 +107,17 @@ class ThemePatchTest {
     }
 
     @Test
-    fun alignKeepsDeclaredModulesThatAreMissingInZip() {
-        val xml = "<OplusSmartPhoneThemeInfo><packageInfo><package name=\"fonts\" version=\"001,002\"/>" +
+    fun alignDropsMissingModulesButKeepsRealPictureModule() {
+        val xml = "<OplusSmartPhoneThemeInfo><packageInfo>" +
+            "<package name=\"fonts\" version=\"001,002\"/>" +
+            "<package name=\"picture\" version=\"003\"/>" +
             "</packageInfo></OplusSmartPhoneThemeInfo>"
-        val out = ThemePatch.align(xml, listOf("themeInfo.xml", "wallpaper", "icons"))
-        assertTrue(out.contains("<package name=\"fonts\" version=\"001,002\"/>"))
+        val out = ThemePatch.align(
+            xml,
+            listOf("themeInfo.xml", "wallpaper", "icons", "picture/res/drawable-xxhdpi/thumbnail.png")
+        )
+        assertTrue(!out.contains("name=\"fonts\""))
+        assertTrue(out.contains("<package name=\"picture\" version=\"003\"/>"))
         assertTrue(out.contains("<package name=\"wallpaper\" version=\"001\"/>"))
         assertTrue(out.contains("<package name=\"icons\" version=\"001\"/>"))
         assertTrue(ThemePatch.wellFormed(out))
