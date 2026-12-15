@@ -141,8 +141,7 @@ object OppoTheme {
         val dh = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val logs = mutableListOf<String>()
 
-        clearAll(ctx)
-        val id = "oppo" + file.length().toString(16)
+        val id = "oppo_${file.length().toString(16)}_${java.util.UUID.randomUUID().toString().take(8)}"
         val dir = File(ctx.filesDir, "oppo/$id").apply { mkdirs() }
         val stored = File(dir, "theme.theme")
         try {
@@ -152,7 +151,8 @@ object OppoTheme {
         }
 
         val theme = extract(stored, dir, dw, dh, logs, source) ?: return logs
-        saveAll(ctx, listOf(theme))
+        val retained = loadAll(ctx).filterNot { it.id == theme.id }
+        saveAll(ctx, (retained + theme).takeLast(20))
 
         logs += "✓ Đã nhập theme OPPO: ${theme.title}" +
             (if (theme.author.isNotBlank()) " — ${theme.author}" else "") +
