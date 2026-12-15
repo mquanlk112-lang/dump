@@ -151,6 +151,45 @@ class MtzToOppoTest {
     }
 
     @Test
+    fun mapsFancyIconsDirectoryLayoutToColorOsPackageIcons() {
+        val icons = zip(
+            "fancy_icons/com.android.camera/h.png" to "CAMERA_ICON".toByteArray(),
+            "fancy_icons/com.android.settings/h.png" to "SETTINGS_ICON".toByteArray(),
+            "res/drawable-xxhdpi/com.android.chrome.png" to "CHROME_ICON".toByteArray(),
+            "fancy_icons/not-a-package/h.png" to "IGNORED_MAP".toByteArray()
+        )
+        val src = mtz(
+            listOf(
+                "description.xml" to desc,
+                "wallpaper/default_wallpaper.jpg" to "HOME".toByteArray(),
+                "Icons" to icons
+            )
+        )
+        val out = Files.createTempDirectory("fancy-icons").toFile()
+        val logs = mutableListOf<String>()
+        val result = MtzToOppo.convert(src, out, 2400, 1080, "16000", logs)
+        assertNotNull(logs.toString(), result)
+        result!!
+
+        ZipFile(result.file).use { theme ->
+            val iconsFile = File(out, "icons-result.zip")
+            theme.getInputStream(theme.getEntry("icons")).use { input ->
+                iconsFile.outputStream().use { input.copyTo(it) }
+            }
+            ZipFile(iconsFile).use { converted ->
+                assertEquals("CAMERA_ICON", entry(converted, "res/drawable-xxhdpi/com.android.camera.png")?.toString(Charsets.UTF_8))
+                assertEquals("SETTINGS_ICON", entry(converted, "res/drawable-xxhdpi/com.android.settings.png")?.toString(Charsets.UTF_8))
+                assertEquals("CHROME_ICON", entry(converted, "res/drawable-xxhdpi/com.android.chrome.png")?.toString(Charsets.UTF_8))
+                val allApps = entry(converted, "allApps.xml")!!.toString(Charsets.UTF_8)
+                assertTrue(allApps.contains("package=\"com.android.camera\""))
+                assertTrue(allApps.contains("package=\"com.android.settings\""))
+                assertTrue(allApps.contains("package=\"com.android.chrome\""))
+                assertTrue(!allApps.contains("not-a-package"))
+            }
+        }
+    }
+
+    @Test
     fun keepsSimpleMamlLockscreen() {
         val simple = "<Lockscreen version=\"1\" screenWidth=\"1080\"><Wallpaper src=\"bg.jpg\"/>" +
             "<Text x=\"10\" y=\"10\" text=\"HELLO\"/><Image src=\"time_0.png\" x=\"0\" y=\"0\"/></Lockscreen>"
