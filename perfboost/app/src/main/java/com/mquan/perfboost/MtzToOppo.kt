@@ -273,7 +273,8 @@ object MtzToOppo {
      */
     private fun buildIconsZip(src: File, out: File, notes: MutableList<String>): Boolean {
         var count = 0
-        var mapped = 0
+        val mappedPackages = linkedSetOf<String>()
+        val writtenEntries = hashSetOf<String>()
         val apps = StringBuilder()
         ZipOutputStream(out.outputStream().buffered()).use { zo ->
             ZipInputStream(src.inputStream().buffered()).use { zin ->
@@ -281,21 +282,30 @@ object MtzToOppo {
                     val e = zin.nextEntry ?: break
                     if (e.isDirectory) continue
                     val n = e.name.replace('\\', '/').trimStart('/')
-                    val base = n.substringAfterLast('/')
-                    if (!n.lowercase().endsWith(".png")) continue
-                    if (base.startsWith(".") || n.contains("__MACOSX") || n.contains("..")) continue
-                    val target = if (n.startsWith("res/", true)) n else "res/drawable-xxhdpi/$base"
-                    val data = zin.readBytes()
+                    val parts = n.split('/')
+                    val base = parts.lastOrNull().orEmpty()
+                    if (!n.endsWith(".png", true)) continue
+                    if (base.startsWith(".") || n.contains("__MACOSX", true) ||
+                        parts.any { it == ".." } || n.isBlank()) continue
+
+                    val pkg = packageForIconPath(n)
+                    val target = when {
+                        pkg != null -> "res/drawable-xxhdpi/$pkg.png"
+                        n.startsWith("res/", true) -> n
+                        else -> "res/drawable-xxhdpi/$base"
+                    }
+                    if (!writtenEntries.add(target)) continue
+
+                    val data = readZipEntryBounded(zin, 8 * 1024 * 1024) ?: continue
                     putBytes(zo, target, data)
                     count++
-                    val pkg = base.substringBeforeLast('.')
-                    if (pkg.contains('.') && pkg.none { it.isWhitespace() }) {
-                        apps.append("  <icon name=\"").append(esc(base)).append("\" package=\"").append(esc(pkg)).append("\"/>\n")
-                        mapped++
+                    if (pkg != null && mappedPackages.add(pkg)) {
+                        apps.append("  <icon name=\"").append(esc("$pkg.png"))
+                            .append("\" package=\"").append(esc(pkg)).append("\"/>\n")
                     }
                 }
             }
-            if (mapped > 0) {
+            if (mappedPackages.isNotEmpty()) {
                 val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<iconinfo>\n$apps</iconinfo>\n"
                 putBytes(zo, "allApps.xml", xml.toByteArray(Charsets.UTF_8))
             }
@@ -304,8 +314,38 @@ object MtzToOppo {
             out.delete()
             return false
         }
-        notes += "• Icon: $count PNG từ icon pack MIUI" + if (mapped > 0) " · allApps.xml map $mapped app" else ""
+        notes += "• Icon: $count PNG từ icon pack MIUI" +
+            if (mappedPackages.isNotEmpty()) " · allApps.xml map ${mappedPackages.size} app" else " · không tìm thấy tên package để map icon"
         return true
+    }
+
+    /** MIUI packs commonly store icons as res/.../<package>.png or fancy_icons/<package>/h.png. */
+    internal fun packageForIconPath(path: String): String? {
+        val parts = path.replace('\\', '/').trim('/').split('/')
+        val fancyIndex = parts.indexOfFirst { it.equals("fancy_icons", true) }
+        val candidate = when {
+            fancyIndex >= 0 && fancyIndex + 1 < parts.lastIndex -> parts[fancyIndex + 1]
+            parts.size >= 2 && parts.last().equals("h.png", true) &&
+                parts[parts.lastIndex - 1].contains('.') -> parts[parts.lastIndex - 1]
+            else -> parts.last().substringBeforeLast('.', "")
+        }
+        return candidate.takeIf {
+            it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))
+        }
+    }
+
+    private fun readZipEntryBounded(input: ZipInputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     /**
