@@ -3,11 +3,13 @@ package com.mquan.perfboost
 import android.app.WallpaperManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -604,42 +606,74 @@ object MiuiTheme {
 
     // ---------------------------------------------------------------- actions
 
-    /** target: 1 = home, 2 = lock, other = both. */
-    fun setWallpaper(ctx: Context, file: File, target: Int): String {
-        return try {
-            val bmp: Bitmap = decode(file, 2160) ?: return "✗ Không đọc được ảnh hình nền"
-            val wm = WallpaperManager.getInstance(ctx)
-            val flags = when (target) {
-                1 -> WallpaperManager.FLAG_SYSTEM
-                2 -> WallpaperManager.FLAG_LOCK
-                else -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
-            }
-            wm.setBitmap(bmp, null, true, flags)
-            val what = when (target) {
-                1 -> "màn hình chính"
-                2 -> "màn hình khóa"
-                else -> "cả hai màn hình"
-            }
-            "✓ Đã đặt hình nền cho $what"
+    /** target: 1 = home, 2 = lock, other = both. Each screen is applied on its own so a
+     *  ROM blocking the lock screen (ColorOS) still gets the home screen set. */
+    fun setWallpaper(ctx: Context, file: File, target: Int): List<String> {
+        val out = mutableListOf<String>()
+        val bmp: Bitmap = try {
+            decode(file, 2160)
         } catch (t: Throwable) {
-            "✗ Không đặt được hình nền: ${t.message ?: t.javaClass.simpleName}"
+            null
+        } ?: return listOf("✗ Không đọc được ảnh hình nền")
+
+        val wm = WallpaperManager.getInstance(ctx)
+        val allowed = runCatching { wm.isSetWallpaperAllowed }.getOrDefault(true)
+        if (!allowed) {
+            out += "• ROM không cho app đặt hình nền trực tiếp — mở trình đặt hình nền của hệ thống"
+            out += openWallpaperPicker(ctx, file)
+            return out
+        }
+
+        if (target != 2) out += trySet(wm, bmp, WallpaperManager.FLAG_SYSTEM, "màn hình chính")
+        if (target != 1) {
+            val lock = trySet(wm, bmp, WallpaperManager.FLAG_LOCK, "màn hình khóa")
+            out += lock
+            if (lock.startsWith("✗")) {
+                out += "• Dùng \"Mở trình đặt hình nền của máy\" trong hộp thoại để đặt màn hình khóa bằng ứng dụng hệ thống"
+            }
+        }
+        return out
+    }
+
+    private fun trySet(wm: WallpaperManager, bmp: Bitmap, flag: Int, label: String): String =
+        try {
+            wm.setBitmap(bmp, null, true, flag)
+            "✓ Đã đặt hình nền $label"
+        } catch (t: Throwable) {
+            "✗ Không đặt được $label: ${t.message ?: t.javaClass.simpleName}"
+        }
+
+    /** Hands the image to the system "set as wallpaper" screen — the fallback that works when
+     *  the ROM refuses WallpaperManager calls from a normal app. */
+    fun openWallpaperPicker(ctx: Context, file: File): String {
+        return try {
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+            val i = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                setDataAndType(uri, "image/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("mimeType", "image/*")
+            }
+            ctx.startActivity(Intent.createChooser(i, "Đặt hình nền").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "✓ Đã mở trình đặt hình nền — chọn Màn hình chính / Khóa / Cả hai"
+        } catch (t: Throwable) {
+            "✗ Không mở được trình đặt hình nền: ${t.message ?: t.javaClass.simpleName}"
         }
     }
 
     fun exportFont(ctx: Context, theme: Theme): String {
         val src = theme.font?.let { File(it) } ?: return "✗ Theme này không có font"
-        return export(ctx, src, "${safe(theme.title)}_font.ttf", "font/ttf")
+        return export(ctx, src, "${safeName(theme.title)}_font.ttf", "font/ttf")
     }
 
     fun exportIcons(ctx: Context, theme: Theme): String {
         val src = theme.icons?.let { File(it) } ?: return "✗ Theme này không có icon pack"
-        return export(ctx, src, "${safe(theme.title)}_icons.zip", "application/zip")
+        return export(ctx, src, "${safeName(theme.title)}_icons.zip", "application/zip")
     }
 
-    private fun safe(s: String): String =
+    fun safeName(s: String): String =
         s.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_').ifBlank { "theme" }.take(40)
 
-    private fun export(ctx: Context, src: File, name: String, mime: String): String {
+    fun export(ctx: Context, src: File, name: String, mime: String): String {
         return try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {

@@ -554,10 +554,11 @@ fun BoostScreen() {
                 themes = miuiThemes,
                 selected = selTheme,
                 busy = busy,
+                root = root,
                 onPick = { themePicker.launch(arrayOf("*/*")) },
                 onSelect = { selTheme = it },
                 onWallpaper = { wallpaperFor = it },
-                onExportFont = { t -> run { listOf(MiuiTheme.exportFont(ctx, t)) } },
+                onApplyFont = { t -> run { FontEngine.apply(ctx, t.title, File(t.font!!)) } },
                 onExportIcons = { t -> run { listOf(MiuiTheme.exportIcons(ctx, t)) } }
             )
         }
@@ -625,10 +626,22 @@ fun BoostScreen() {
                     listOf("Màn hình chính" to 1, "Màn hình khóa" to 2, "Cả hai" to 0).forEach { (label, target) ->
                         TextButton(onClick = {
                             wallpaperFor = null
-                            run { listOf(MiuiTheme.setWallpaper(ctx, File(theme.wallpaper!!), target)) }
+                            run { MiuiTheme.setWallpaper(ctx, File(theme.wallpaper!!), target) }
                         }) {
                             Text(label, color = c.accent, fontSize = 15.sp)
                         }
+                    }
+                    Text(
+                        "ColorOS có ROM chặn đặt màn hình khóa trực tiếp — khi đó dùng dòng dưới.",
+                        color = c.sub,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                    TextButton(onClick = {
+                        wallpaperFor = null
+                        run { listOf(MiuiTheme.openWallpaperPicker(ctx, File(theme.wallpaper!!))) }
+                    }) {
+                        Text("Mở trình đặt hình nền của máy", color = c.accent, fontSize = 15.sp)
                     }
                 }
             },
@@ -930,10 +943,11 @@ private fun MiuiThemeCard(
     themes: List<MiuiTheme.Theme>,
     selected: String?,
     busy: Boolean,
+    root: Boolean,
     onPick: () -> Unit,
     onSelect: (String) -> Unit,
     onWallpaper: (MiuiTheme.Theme) -> Unit,
-    onExportFont: (MiuiTheme.Theme) -> Unit,
+    onApplyFont: (MiuiTheme.Theme) -> Unit,
     onExportIcons: (MiuiTheme.Theme) -> Unit
 ) {
     val c = LocalUi.current
@@ -944,8 +958,9 @@ private fun MiuiThemeCard(
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(
                 "Theme Xiaomi/HyperOS: file .mtz hoặc bản sao lưu Theme Manager (.zip/.bak). " +
-                    "Trên ColorOS dùng được hình nền; font và icon pack thì xuất ra dùng ở chỗ khác — " +
-                    "khóa màn hình MAML, status bar, widget chỉ chạy trên HyperOS.",
+                    "Trên ColorOS dùng được: hình nền (đặt trực tiếp hoặc qua trình đặt hình nền của máy), " +
+                    "font (cần root — app tạo module Magisk/KernelSU), icon pack (xuất .zip). " +
+                    "Khóa màn hình MAML, status bar, widget chỉ chạy trên HyperOS.",
                 color = c.sub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp
@@ -1044,14 +1059,14 @@ private fun MiuiThemeCard(
                 }
                 if (theme.font != null) {
                     Button(
-                        onClick = { onExportFont(theme) },
+                        onClick = { onApplyFont(theme) },
                         enabled = !busy,
                         modifier = Modifier.weight(1f).height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
                     ) {
-                        Text("Lưu font", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (root) "Áp dụng font" else "Lưu font", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (theme.icons != null) {

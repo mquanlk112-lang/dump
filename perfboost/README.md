@@ -14,7 +14,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
 - **Cấp quyền Root:** nút gọi `su -c id` để bật hộp thoại superuser của manager (khi su/temp root đã có), và tự dò tool temp root đã cài (Help Root, GhostLock, DirtyFrag...) để mở nhanh.
 - **Theme dạng file (RRO):** chọn file `.apk` overlay hoặc `.zip` chứa nhiều overlay APK → cài bằng `pm install -S` qua Shizuku, bật bằng `cmd overlay enable --user 0`; danh sách overlay người dùng có switch bật/tắt, nút **Gỡ đã cài**. Chạy trên ColorOS/OPPO (Android 11+), không cần root.
-- **Theme Xiaomi/HyperOS (.mtz / backup Theme Manager):** đọc file `.mtz` hoặc bản sao lưu `.bak`/`.zip` của `com.android.thememanager` → lấy tên/tác giả/mô tả + ảnh preview, **hình nền** (đặt trực tiếp bằng WallpaperManager), **font** (.ttf) và **icon pack** (.zip PNG) thì xuất ra `Download/PerfBoost/`. Không cần root hay Shizuku.
+- **Theme Xiaomi/HyperOS (.mtz / backup Theme Manager):** đọc file `.mtz` hoặc bản sao lưu `.bak`/`.zip` của `com.android.thememanager` → lấy tên/tác giả/mô tả + ảnh preview, **hình nền** (đặt trực tiếp hoặc qua trình đặt hình nền của máy), **font** (module root nếu có root, không thì lưu `.ttf`) và **icon pack** (xuất `.zip`). Không cần root hay Shizuku cho phần đọc file.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
 
 ## Temp root là gì?
@@ -44,7 +44,10 @@ Card **Theme** nhận thêm 2 loại file của Xiaomi và tách phần dùng đ
   - Metadata theme (`ef/MIUI/theme/.data/meta/theme/*.mrm`, JSON) cho tên, tác giả, mô tả, danh sách component (`subResources`).
   - Component `.mrc` là zip hoặc file thô: `wallpaper` (JPEG), `miwallpaper` (zip có `bg/day_portrait.jpg`), `fonts` (TTF/OTF), `icons` (zip chứa `res/drawable-xxhdpi/*.png`).
 - **File `.mtz`**: zip có `description.xml` — lấy `preview*`, `wallpaper/*`, `fonts/*.ttf`, `icons`.
-- Áp dụng được trên OPPO: **đặt hình nền** (màn hình chính / khóa / cả hai) qua `WallpaperManager`, **xuất font .ttf** và **xuất icon pack .zip** vào `Download/PerfBoost/`.
+- Áp dụng được trên OPPO (ColorOS):
+  - **Hình nền**: đặt **màn hình chính** và **màn hình khóa** riêng từng cái (`WallpaperManager.setBitmap` với `FLAG_SYSTEM` / `FLAG_LOCK`) — ROM nào chặn màn hình khóa thì màn hình chính vẫn được đặt. Nếu `isSetWallpaperAllowed` = false hoặc lệnh trực tiếp lỗi, app chuyển sang mở **trình đặt hình nền của hệ thống** (`ACTION_ATTACH_DATA` + FileProvider) để đặt bằng app hệ thống.
+  - **Font**: ColorOS/Android 12+ không cho app đổi font (`FontManagerService` chỉ nhận font do hãng ký, `cmd font update <font> <signature>`, shell không có `UPDATE_FONTS`). App làm đường duy nhất chạy được: đọc `/system/etc/fonts.xml`, lấy các file của family `sans-serif`, tạo **module Magisk/KernelSU/APatch** (`module.prop` + `system/fonts/<file>`) rồi cài bằng `ksud module install` / `magisk --install-module` / `apd module install` khi có root; không có root thì lưu `.ttf` vào `Download/PerfBoost/` kèm giải thích. Module cần root bền (temp root mất khi reboot nên module không chạy).
+  - **Icon pack**: xuất `.zip` (PNG theo package trong `fancy_icons/<pkg>/h.png`) vào `Download/PerfBoost/` — ColorOS launcher không nhận icon pack ngoài, chỉ dùng được với launcher bên thứ ba.
 - Không áp được trên ColorOS: khóa màn hình MAML (`lockstyle`, 35 MB XML + ảnh), `statusbar`, `systemui`, `launcher`, widget `clock_2x4`, `miwallpaper` (hình nền động) — đều là resource của engine MIUI/HyperOS.
 
 ## Yêu cầu
