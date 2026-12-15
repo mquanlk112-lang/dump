@@ -2,6 +2,17 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.1.1 — sửa luồng chuyển MTZ và áp dụng theme
+
+- Nhận diện thành phần `icons` / `lockscreen` không phân biệt chữ hoa-thường, kể cả dạng thư mục hoặc file ZIP lồng.
+- Chuyển icon MIUI theo cả hai kiểu `res/drawable-xxhdpi/<package>.png` và `fancy_icons/<package>/h.png`, tạo `allApps.xml` map package cho launcher ColorOS.
+- Khi vá `themeInfo.xml`, danh sách `packageInfo` được dựng từ module thực sự có trong ZIP; bỏ khai báo module cũ không có dữ liệu, vẫn giữ module preview `picture` hợp lệ.
+- Không xóa theme OPPO đã nhập trước đó khi nhập theme mới; giới hạn danh sách lưu gần nhất ở 20 theme.
+- Khâu áp dụng kiểm tra exit code của `am startservice` và luôn khôi phục trạng thái `cached_apps_freezer` kể cả khi lệnh lỗi hoặc bị ngắt.
+- CI chạy `testDebugUnitTest` trước khi build APK debug/release.
+
+**Giới hạn:** MTZ không thể được chuyển thành bản sao 100% của theme Xiaomi trên ColorOS. Bản chuyển đổi chỉ áp dụng các tài nguyên có ánh xạ tương thích (wallpaper, icon package, lockscreen MAML có thể port, preview và metadata). MIUI SystemUI, status bar, launcher, widget, AOD và các tài nguyên phụ thuộc engine MIUI vẫn phải bỏ qua hoặc thiết kế lại riêng cho ColorOS; không được báo là đã chuyển nếu chỉ đóng gói lại.
+
 ## Tính năng
 
 - **Tần số quét (Hz):** đặt `peak_refresh_rate` / `min_refresh_rate` theo các mode màn hình hỗ trợ (60/90/120/144Hz...) hoặc trả về Auto.
