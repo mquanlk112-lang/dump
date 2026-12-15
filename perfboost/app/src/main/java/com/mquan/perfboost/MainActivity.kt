@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +71,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 private data class UiColors(
@@ -167,6 +171,9 @@ fun BoostScreen() {
     var tempTools by remember { mutableStateOf(listOf<String>()) }
     var overlays by remember { mutableStateOf(listOf<ThemeEngine.Overlay>()) }
     var installedOverlays by remember { mutableStateOf(setOf<String>()) }
+    var miuiThemes by remember { mutableStateOf(listOf<MiuiTheme.Theme>()) }
+    var selTheme by remember { mutableStateOf<String?>(null) }
+    var wallpaperFor by remember { mutableStateOf<MiuiTheme.Theme?>(null) }
     var showTempInfo by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("Sẵn sàng. Chọn cấu hình rồi bấm Boost.")) }
 
@@ -176,8 +183,13 @@ fun BoostScreen() {
         if (uri != null && !busy) {
             busy = true
             scope.launch {
-                val lines = withContext(Dispatchers.IO) { ThemeEngine.importTheme(ctx, uri) }
+                val (lines, themes) = withContext(Dispatchers.IO) {
+                    val l = ThemeEngine.importAny(ctx, uri)
+                    l to MiuiTheme.loadAll(ctx)
+                }
                 logs = (logs + lines).takeLast(80)
+                miuiThemes = themes
+                if (themes.isNotEmpty() && themes.none { it.localId == selTheme }) selTheme = themes.first().localId
                 busy = false
                 tick++
             }
@@ -220,6 +232,7 @@ fun BoostScreen() {
         root = info.su
         overlays = withContext(Dispatchers.IO) { ThemeEngine.listOverlays() }
         installedOverlays = ThemeEngine.installedByApp(ctx)
+        miuiThemes = withContext(Dispatchers.IO) { MiuiTheme.loadAll(ctx) }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -466,7 +479,7 @@ fun BoostScreen() {
         }
 
         // ---------------- theme (RRO overlays)
-        Section("Theme (RRO)") {
+        Section("Theme") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = c.card),
                 shape = RoundedCornerShape(26.dp)
@@ -536,6 +549,17 @@ fun BoostScreen() {
                     }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            MiuiThemeCard(
+                themes = miuiThemes,
+                selected = selTheme,
+                busy = busy,
+                onPick = { themePicker.launch(arrayOf("*/*")) },
+                onSelect = { selTheme = it },
+                onWallpaper = { wallpaperFor = it },
+                onExportFont = { t -> run { listOf(MiuiTheme.exportFont(ctx, t)) } },
+                onExportIcons = { t -> run { listOf(MiuiTheme.exportIcons(ctx, t)) } }
+            )
         }
 
         // ---------------- log
@@ -585,6 +609,32 @@ fun BoostScreen() {
             confirmButton = {
                 TextButton(onClick = { showTempInfo = false }) {
                     Text("Đã hiểu", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    wallpaperFor?.let { theme ->
+        AlertDialog(
+            onDismissRequest = { wallpaperFor = null },
+            containerColor = c.card,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Đặt hình nền", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    listOf("Màn hình chính" to 1, "Màn hình khóa" to 2, "Cả hai" to 0).forEach { (label, target) ->
+                        TextButton(onClick = {
+                            wallpaperFor = null
+                            run { listOf(MiuiTheme.setWallpaper(ctx, File(theme.wallpaper!!), target)) }
+                        }) {
+                            Text(label, color = c.accent, fontSize = 15.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { wallpaperFor = null }) {
+                    Text("Hủy", color = c.sub, fontSize = 14.sp)
                 }
             }
         )
@@ -872,4 +922,179 @@ private fun Badge(text: String, color: Color) {
             .background(color.copy(alpha = 0.12f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MiuiThemeCard(
+    themes: List<MiuiTheme.Theme>,
+    selected: String?,
+    busy: Boolean,
+    onPick: () -> Unit,
+    onSelect: (String) -> Unit,
+    onWallpaper: (MiuiTheme.Theme) -> Unit,
+    onExportFont: (MiuiTheme.Theme) -> Unit,
+    onExportIcons: (MiuiTheme.Theme) -> Unit
+) {
+    val c = LocalUi.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        shape = RoundedCornerShape(26.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text(
+                "Theme Xiaomi/HyperOS: file .mtz hoặc bản sao lưu Theme Manager (.zip/.bak). " +
+                    "Trên ColorOS dùng được hình nền; font và icon pack thì xuất ra dùng ở chỗ khác — " +
+                    "khóa màn hình MAML, status bar, widget chỉ chạy trên HyperOS.",
+                color = c.sub,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onPick,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+            ) {
+                Text("Chọn file .mtz / backup Xiaomi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (themes.isEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Chưa nhập theme Xiaomi nào.", color = c.sub, fontSize = 12.sp)
+                return@Column
+            }
+
+            Spacer(Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                themes.forEach { t ->
+                    HzChip(t.title, t.localId == selected) { onSelect(t.localId) }
+                }
+            }
+
+            val theme = themes.firstOrNull { it.localId == selected } ?: themes.first()
+            Spacer(Modifier.height(14.dp))
+            Text(
+                theme.title,
+                color = c.text,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listOf(theme.author, theme.source).filter { it.isNotBlank() }.joinToString(" · "),
+                color = c.sub,
+                fontSize = 11.sp
+            )
+
+            if (theme.previews.isNotEmpty()) {
+                val picks = buildList {
+                    listOf("lockscreen", "launcher", "icons").forEach { key ->
+                        theme.previews.firstOrNull { it.contains(key, true) }?.let { add(it) }
+                    }
+                    theme.previews.forEach { if (size < 3 && it !in this) add(it) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    picks.take(3).forEach { p ->
+                        ThemeThumb(p, Modifier.width(78.dp).height(158.dp))
+                    }
+                }
+            }
+
+            if (theme.desc.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    theme.desc,
+                    color = c.sub,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Có trong theme: " + theme.codes.take(10).joinToString(", ") { codeLabel(it) },
+                color = c.sub,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (theme.wallpaper != null) {
+                    Button(
+                        onClick = { onWallpaper(theme) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.White)
+                    ) {
+                        Text("Đặt hình nền", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (theme.font != null) {
+                    Button(
+                        onClick = { onExportFont(theme) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                    ) {
+                        Text("Lưu font", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (theme.icons != null) {
+                    Button(
+                        onClick = { onExportIcons(theme) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.chip, contentColor = c.text)
+                    ) {
+                        Text("Lưu icon", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun codeLabel(code: String): String = when (code) {
+    "wallpaper" -> "hình nền"
+    "miwallpaper" -> "hình nền động"
+    "icons" -> "icon"
+    "fonts" -> "font"
+    "lockstyle" -> "khóa MAML"
+    "lockscreen" -> "khóa màn hình"
+    "statusbar" -> "status bar"
+    "launcher" -> "launcher"
+    "framework" -> "màu hệ thống"
+    "clock_2x4" -> "widget đồng hồ"
+    "tools" -> "script theme"
+    else -> code
+}
+
+@Composable
+private fun ThemeThumb(path: String, modifier: Modifier = Modifier) {
+    val bmp = remember(path) { MiuiTheme.decode(File(path), 360) }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            modifier = modifier.clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.Crop
+        )
+    }
 }

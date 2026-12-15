@@ -3,12 +3,15 @@ package com.mquan.perfboost
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.io.FileInputStream
 import java.util.zip.ZipFile
 
 /**
- * File based theming through Android RRO overlays.
- * Works on ColorOS/OPPO (and any Android 11+) with Shizuku or root:
- * install the overlay APK with `pm install -S`, then enable it with `cmd overlay enable`.
+ * File based theming.
+ *
+ * 1. Android RRO overlays (ColorOS/OPPO, Android 11+): install the overlay APK with
+ *    `pm install -S` and enable it with `cmd overlay enable` (Shizuku or root).
+ * 2. Xiaomi HyperOS / MIUI themes (.mtz or a Theme Manager backup): handed over to [MiuiTheme].
  */
 object ThemeEngine {
 
@@ -82,15 +85,12 @@ object ThemeEngine {
     }
 
     /**
-     * Imports a user picked theme file:
-     * - an RRO overlay .apk, or
-     * - a .zip/.theme pack containing one or more overlay .apk files.
+     * Entry point for every theme file the user picks:
+     * - RRO overlay .apk, or .zip containing overlay .apk files,
+     * - Xiaomi theme .mtz (zip with description.xml),
+     * - Xiaomi Theme Manager backup (.bak, or .zip wrapping a .bak).
      */
-    fun importTheme(ctx: Context, uri: Uri): List<String> {
-        val logs = mutableListOf<String>()
-        val root = useRoot()
-        if (!root && !Shell.shizukuGranted()) return listOf("✗ Cần Shizuku (đã cấp quyền) hoặc Root")
-
+    fun importAny(ctx: Context, uri: Uri): List<String> {
         val tmp = File(ctx.cacheDir, "theme_import.bin")
         try {
             ctx.contentResolver.openInputStream(uri)?.use { ins ->
@@ -100,39 +100,87 @@ object ThemeEngine {
             return listOf("✗ Không đọc được file: ${t.message}")
         }
 
-        val apks = mutableListOf<File>()
-        try {
-            ZipFile(tmp).use { zip ->
-                val names = zip.entries().asSequence().map { it.name }.toList()
-                if ("AndroidManifest.xml" in names) {
-                    apks += tmp
-                } else {
-                    val nested = names.filter { it.endsWith(".apk", true) }
-                    if (nested.isEmpty()) {
-                        tmp.delete()
-                        return listOf(
-                            "✗ File không phải overlay APK và cũng không chứa .apk nào",
-                            "  (.mtz của MIUI/HyperOS không dùng được trên ColorOS — cần .apk RRO hoặc .zip chứa .apk)"
-                        )
-                    }
-                    val dir = File(ctx.cacheDir, "theme_pack").apply {
-                        deleteRecursively()
-                        mkdirs()
-                    }
-                    nested.take(20).forEachIndexed { i, name ->
-                        val out = File(dir, "o$i.apk")
-                        zip.getInputStream(zip.getEntry(name)!!).use { ins ->
-                            out.outputStream().use { outs -> ins.copyTo(outs) }
-                        }
-                        apks += out
-                    }
-                }
+        val head = ByteArray(8)
+        FileInputStream(tmp).use { it.read(head) }
+        val magic = String(head, 0, minOf(8, head.size), Charsets.ISO_8859_1)
+
+        val logs = try {
+            when {
+                magic.startsWith("MIUI") -> MiuiTheme.importBackup(ctx, tmp)
+                magic.startsWith("PK") -> classifyZip(ctx, tmp)
+                else -> listOf("✗ Không nhận dạng được file theme (cần .apk RRO, .mtz, hoặc backup Theme Manager)")
             }
         } catch (t: Throwable) {
-            tmp.delete()
-            return listOf("✗ File lỗi: ${t.message}")
+            listOf("✗ Lỗi khi đọc file: ${t.message}")
+        }
+        tmp.delete()
+        return logs
+    }
+
+    private fun classifyZip(ctx: Context, file: File): List<String> {
+        val names = try {
+            ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+        } catch (t: Throwable) {
+            return listOf("✗ File zip lỗi: ${t.message}")
         }
 
+        // Xiaomi theme package
+        if ("description.xml" in names) return MiuiTheme.importMtz(ctx, file)
+
+        // Xiaomi Theme Manager backup inside a zip (what the Theme Manager "backup" share produces)
+        val bak = names.firstOrNull { it.endsWith(".bak", true) || it.endsWith(".bak.bak", true) }
+        if (bak != null && names.none { it.endsWith(".apk", true) }) {
+            val out = File(ctx.cacheDir, "miui_backup.bak")
+            try {
+                ZipFile(file).use { zip ->
+                    zip.getInputStream(zip.getEntry(bak)).use { ins ->
+                        out.outputStream().use { outs -> ins.copyTo(outs) }
+                    }
+                }
+            } catch (t: Throwable) {
+                out.delete()
+                return listOf("✗ Không giải nén được backup: ${t.message}")
+            }
+            val logs = MiuiTheme.importBackup(ctx, out)
+            out.delete()
+            return logs
+        }
+
+        // RRO overlay apk or pack of apks
+        return importRro(ctx, file, names)
+    }
+
+    private fun importRro(ctx: Context, file: File, names: List<String>): List<String> {
+        val root = useRoot()
+        if (!root && !Shell.shizukuGranted()) return listOf("✗ Cần Shizuku (đã cấp quyền) hoặc Root để cài overlay")
+
+        val apks = mutableListOf<File>()
+        if ("AndroidManifest.xml" in names) {
+            apks += file
+        } else {
+            val nested = names.filter { it.endsWith(".apk", true) }
+            if (nested.isEmpty()) {
+                return listOf(
+                    "✗ File không phải overlay APK, .mtz hay backup Xiaomi",
+                    "  (cần .apk RRO, .zip chứa .apk, .mtz hoặc backup Theme Manager)"
+                )
+            }
+            val dir = File(ctx.cacheDir, "theme_pack").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            ZipFile(file).use { zip ->
+                nested.take(20).forEachIndexed { i, name ->
+                    val out = File(dir, "o$i.apk")
+                    zip.getInputStream(zip.getEntry(name)!!).use { ins ->
+                        out.outputStream().use { outs -> ins.copyTo(outs) }
+                    }
+                    apks += out
+                }
+            }
+        }
+
+        val logs = mutableListOf<String>()
         val installed = installedByApp(ctx).toMutableSet()
         for (apk in apks) {
             val pkg = ctx.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
@@ -160,7 +208,6 @@ object ThemeEngine {
 
         saveInstalled(ctx, installed)
         logs += "• Xong. Một số overlay cần reboot mới có hiệu lực."
-        tmp.delete()
         return logs
     }
 }

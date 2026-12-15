@@ -14,6 +14,7 @@ App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magis
 - **Temp root:** card riêng cảnh báo root tạm thời + nút "Temp root là gì?" giải thích (Help Root / GhostLock / fastboot boot + KernelSU/SukiSU manager).
 - **Cấp quyền Root:** nút gọi `su -c id` để bật hộp thoại superuser của manager (khi su/temp root đã có), và tự dò tool temp root đã cài (Help Root, GhostLock, DirtyFrag...) để mở nhanh.
 - **Theme dạng file (RRO):** chọn file `.apk` overlay hoặc `.zip` chứa nhiều overlay APK → cài bằng `pm install -S` qua Shizuku, bật bằng `cmd overlay enable --user 0`; danh sách overlay người dùng có switch bật/tắt, nút **Gỡ đã cài**. Chạy trên ColorOS/OPPO (Android 11+), không cần root.
+- **Theme Xiaomi/HyperOS (.mtz / backup Theme Manager):** đọc file `.mtz` hoặc bản sao lưu `.bak`/`.zip` của `com.android.thememanager` → lấy tên/tác giả/mô tả + ảnh preview, **hình nền** (đặt trực tiếp bằng WallpaperManager), **font** (.ttf) và **icon pack** (.zip PNG) thì xuất ra `Download/PerfBoost/`. Không cần root hay Shizuku.
 - **Nhật ký:** log kết quả từng lệnh ngay trong app.
 
 ## Temp root là gì?
@@ -32,7 +33,19 @@ Giống ý tưởng của *Zipper for HyperOS/MIUI* nhưng dùng chuẩn Android
 - File `.apk` là một RRO overlay (có `<overlay android:targetPackage="..."/>` trong manifest) hoặc file `.zip` chứa nhiều overlay `.apk`.
 - App đẩy APK qua stdin vào `pm install -r -t -S <size>` (chạy bằng Shizuku uid shell), rồi bật bằng `cmd overlay enable --user 0 <package>`.
 - Danh sách overlay cài bởi người dùng hiện trong card **Theme (RRO)**, bật/tắt bằng switch; **Gỡ đã cài** gọi `pm uninstall` cho các package đã cài qua app.
-- File `.mtz` của MIUI/HyperOS **không** dùng được — định dạng đó do Theme Manager của Xiaomi xử lý, ColorOS không đọc. Cần file overlay APK (hoặc zip chứa overlay APK) đúng chuẩn Android.
+- File `.mtz` của MIUI/HyperOS **không** cài làm overlay được — định dạng đó do Theme Manager của Xiaomi xử lý, ColorOS không đọc.
+
+## Theme Xiaomi/HyperOS
+
+Card **Theme** nhận thêm 2 loại file của Xiaomi và tách phần dùng được trên ColorOS:
+
+- **Bản sao lưu Theme Manager** (`Chủ đề(com.android.thememanager).zip` → bên trong là `.bak`):
+  - File `.bak` là `MIUI BACKUP` + `ANDROID BACKUP` (tar, có thể gzip) — app đọc trực tiếp theo kiểu streaming, không giải nén ra bộ nhớ.
+  - Metadata theme (`ef/MIUI/theme/.data/meta/theme/*.mrm`, JSON) cho tên, tác giả, mô tả, danh sách component (`subResources`).
+  - Component `.mrc` là zip hoặc file thô: `wallpaper` (JPEG), `miwallpaper` (zip có `bg/day_portrait.jpg`), `fonts` (TTF/OTF), `icons` (zip chứa `res/drawable-xxhdpi/*.png`).
+- **File `.mtz`**: zip có `description.xml` — lấy `preview*`, `wallpaper/*`, `fonts/*.ttf`, `icons`.
+- Áp dụng được trên OPPO: **đặt hình nền** (màn hình chính / khóa / cả hai) qua `WallpaperManager`, **xuất font .ttf** và **xuất icon pack .zip** vào `Download/PerfBoost/`.
+- Không áp được trên ColorOS: khóa màn hình MAML (`lockstyle`, 35 MB XML + ảnh), `statusbar`, `systemui`, `launcher`, widget `clock_2x4`, `miwallpaper` (hình nền động) — đều là resource của engine MIUI/HyperOS.
 
 ## Yêu cầu
 
