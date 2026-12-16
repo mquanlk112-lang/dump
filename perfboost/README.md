@@ -2,6 +2,18 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.2.2 — Sửa Theme Store sâu như mới xóa sạch máy
+
+Bản 2.2.1 mới chỉ gỡ bản cập nhật của đúng một gói Theme Store và xóa dữ liệu user hiện tại; máy có **Theme Store CN cài ngoài trong `/data/app`** (khác gói với Theme Store gốc trong ROM) thì vẫn còn nguyên app lỗi. 2.2.2 nâng cấp card **Sửa Theme Store**:
+
+- **Dò tất cả gói Theme Store** (`com.heytap.themestore`, `com.oplus.themestore`, `com.nearme.themestore`, `com.oppo.themestore`, `com.coloros.themestore`) thay vì dừng ở gói đầu tiên.
+- **Gỡ hẳn Theme Store cài ngoài trong `/data/app`** khi ROM có Theme Store gốc để quay về (`pm uninstall --user` mọi user nếu có root). Nếu ROM không có bản gốc thì giữ lại APK duy nhất, chỉ xóa dữ liệu.
+- **Gỡ bản cập nhật Theme Store hệ thống** bằng `cmd package uninstall-system-updates`; nếu ROM không hỗ trợ hoặc lệnh không đưa được về phân vùng ROM thì fallback `pm uninstall --user` + `pm install-existing`, rồi `pm enable`.
+- **Xóa dữ liệu + cache ở mọi user Android** (`pm list users` → `pm clear --user <u>` hai lượt cho user hiện tại), xóa `Android/data`, `Android/media` của app trên bộ nhớ dùng chung; khi có root xóa sạch thư mục còn sót trong `/data/user/<u>`, `/data/user_de/<u>`, `/data/media/<u>/Android/...`, `/data/data` và profile.
+- **Reset appops** (`appops reset`) rồi cấp lại `MANAGE_EXTERNAL_STORAGE` để đọc file trong Download; mở lại Theme Store gốc và kiểm tra `logcat` còn hộp thoại *unofficial source* / `OPPO_COMPONENT_SAFE` không.
+- Không đụng ảnh, tin nhắn, ứng dụng khác hay file `.theme` trong `Download/PerfBoost`; không tự xóa APK khi không có bản ROM thay thế.
+- Test: thêm test chọn gói cần gỡ (`plan`), đọc danh sách user, nhận diện gói cài ngoài và installer.
+
 ## 2.2.1 — sửa lỗi theme áp được mỗi hình nền
 
 Nguyên nhân thật (soi Theme Store + file `.theme` sinh ra): (1) nhánh copy lockstyle trong Theme Store chỉ chạy khi file nằm ở thư mục nội bộ (`theme_bak/customized_theme`, `media/themeInner`…) — file đưa từ `/sdcard/Download/PerfBoost` bị bỏ qua khóa màn hình âm thầm; (2) bản đã cài thiếu luôn module `icons`; (3) MAML tự sinh dùng `<Text format=>` (ColorOS chỉ nhận `text=` cho `<Text>`, `format=` chỉ dành cho `<DateTime>`); (4) `IsGlobalTheme` bị ép cứng `1` kể cả với theme một phần.
@@ -219,7 +231,7 @@ Hoặc đẩy lên GitHub, workflow `.github/workflows/perfboost-build.yml` sẽ
 app/src/main/java/com/mquan/perfboost/
 ├── Shell.kt         # chạy lệnh qua su (root) hoặc Shizuku (IRemoteProcess)
 ├── BoostEngine.kt   # các script tweak: Hz, animation, CPU/GPU governor, cleanup
-├── ThemeStoreRepair.kt # khôi phục Theme Store về bản gốc trong ROM (rollback + xoá data)
+├── ThemeStoreRepair.kt # khôi phục Theme Store về trạng thái mới xóa sạch máy (gỡ bản cài ngoài/cập nhật + xóa data mọi user)
 ├── ThemePatch.kt    # sửa themeInfo.xml trước khi áp dụng: EditorVersion, UUID, packageInfo, resolution
 ├── ThemeApply.kt    # gửi .theme cho ThemeApplyService của Theme Store + chờ ColorOS áp dụng
 ├── Ios17.kt         # theme iOS 17: sinh hình nền, squircle icon, dựng .theme, renderer live wallpaper

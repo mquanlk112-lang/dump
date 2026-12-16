@@ -509,8 +509,9 @@ fun BoostScreen() {
             ) {
                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
                     Text(
-                        "Khôi phục Theme Store bị cài đè bản Trung Quốc trên ROM Global. " +
-                            "Nếu Theme Store là ứng dụng hệ thống có bản cập nhật, PerfBoost sẽ đưa nó về APK gốc trong ROM; sau đó xóa dữ liệu và cache của riêng Theme Store.",
+                        "Khôi phục Theme Store về đúng trạng thái mới xóa sạch máy: gỡ bản Theme Store cài ngoài trong /data (nếu ROM có bản gốc), " +
+                            "gỡ bản cập nhật hệ thống để quay về APK trong ROM, rồi xóa toàn bộ dữ liệu và cache của Theme Store ở mọi user. " +
+                            "Cần Root hoặc Shizuku.",
                         color = c.sub,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -527,8 +528,9 @@ fun BoostScreen() {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Lưu ý: thao tác sẽ đăng xuất và xóa theme đã tải trong Theme Store. Không xóa dữ liệu ứng dụng khác. " +
-                            "Nếu còn lỗi OPPO_COMPONENT_SAFE, đó là quyền hệ thống của ROM, không phải dữ liệu Theme Store.",
+                        "Lưu ý: thao tác sẽ gỡ Theme Store cài ngoài (nếu có bản ROM thay thế), đăng xuất và xóa theme đã tải trong Theme Store. " +
+                            "Không xóa ảnh, tin nhắn hay dữ liệu ứng dụng khác; file trong Download/PerfBoost được giữ lại. " +
+                            "Nếu vẫn còn lỗi OPPO_COMPONENT_SAFE, hãy khởi động lại máy một lần.",
                         color = c.sub,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
@@ -704,12 +706,14 @@ fun BoostScreen() {
             },
             text = {
                 Text(
-                    "PerfBoost sẽ kiểm tra gói Theme Store trên máy. Nếu đó là ứng dụng hệ thống đã bị cài đè, " +
-                        "app sẽ gỡ riêng bản cập nhật để quay về APK gốc của ROM. Sau đó xóa toàn bộ dữ liệu và cache " +
-                        "của Theme Store rồi mở lại như lần đầu.\n\n" +
+                    "PerfBoost sẽ kiểm tra tất cả gói Theme Store trên máy và làm giống như mới xóa sạch dữ liệu:\n\n" +
+                        "• Nếu có Theme Store cài ngoài trong /data và ROM có bản gốc, app sẽ gỡ hẳn bản cài ngoài để quay về Theme Store trong ROM.\n" +
+                        "• Nếu Theme Store hệ thống bị cài đè bản cập nhật, app gỡ riêng bản cập nhật để quay về APK gốc.\n" +
+                        "• Xóa toàn bộ dữ liệu và cache của Theme Store ở mọi user Android, xóa thư mục dữ liệu còn sót (khi có root) và reset quyền appops.\n" +
+                        "• Mở lại Theme Store như lần đầu.\n\n" +
                         "Bạn sẽ mất phiên đăng nhập, cài đặt và theme đã tải trong Theme Store. Ảnh, tin nhắn, " +
-                        "dữ liệu game và ứng dụng khác không bị xóa. Nếu Theme Store không có sẵn trong ROM, " +
-                        "PerfBoost chỉ xóa dữ liệu, không tự thay APK.",
+                        "dữ liệu game, ứng dụng khác và file trong Download/PerfBoost không bị xóa. Nếu ROM không có Theme Store gốc, " +
+                        "PerfBoost chỉ xóa dữ liệu, không tự gỡ APK duy nhất còn lại.",
                     color = c.sub,
                     fontSize = 14.sp,
                     lineHeight = 20.sp
