@@ -10,6 +10,7 @@ Web app lồng tiếng video YouTube (kể cả video dài hơn 1 giờ) sang ti
 - **Tải về** MP3 lồng tiếng đầy đủ và phụ đề SRT khi mọi khối đã xong.
 - **Phương án dự phòng**: tải file audio/video lên khi link YouTube bị chặn/riêng tư.
 - **Cache** theo video + giọng/tốc độ, có thể khôi phục sau khi khởi động lại và tự xoá sau `CACHE_TTL_DAYS` ngày. Không dùng database.
+- **App Android bong bóng nổi** (`apk/`): khi xem YouTube trên điện thoại, bong bóng tự nhận video đang phát qua MediaSession, gọi server dịch và đọc tiếng Việt khớp timeline, tạm tắt tiếng gốc khi đang đọc. Không phải WebView wrapper.
 
 ## Công nghệ
 
@@ -150,6 +151,7 @@ data/
 | Phương thức & đường dẫn | Mô tả |
 | --- | --- |
 | `GET /api/health` | Tình trạng server + đã cấu hình key chưa |
+| `POST /api/jobs/resolve` | `{ title, artist, duration }` → tìm link YouTube từ metadata MediaSession (yt-dlp `ytsearch8:` + chấm điểm, cache trong bộ nhớ) |
 | `POST /api/jobs` | `{ url, voice, rate }` → tạo job từ link YouTube |
 | `POST /api/jobs/upload` | `multipart/form-data`: `file`, `voice`, `rate` → tạo job từ file tải lên |
 | `POST /api/jobs/:jobId/voice` | `{ voice, rate }` → tạo/dùng lại job cùng video với giọng/tốc độ mới, tái sử dụng nhận dạng + bản dịch |
@@ -170,7 +172,7 @@ Mọi lỗi trả về dạng `{ "error": "thông báo tiếng Việt" }`.
 - Giọng đọc dùng dịch vụ Edge-TTS công khai của Microsoft qua CLI `edge-tts`; nếu bị giới hạn, hệ thống tự retry và báo lỗi để thử lại khối.
 - Một số video không cho nhúng IFrame (lỗi 101/150) — khi đó hãy tải file lên.
 - File tải lên cần định dạng trình duyệt phát được (mp4/webm/mp3/m4a/wav/ogg…). Server vẫn nhận dạng và lồng tiếng được các định dạng khác nếu `ffmpeg` đọc được, nhưng trình phát gốc có thể không phát được hình ảnh.
-- Ứng dụng Android (WebView wrapper) nằm trong thư mục `apk/` — xem `apk/README.md`.
+- Ứng dụng Android bong bóng nổi nằm trong thư mục `apk/` — xem `apk/README.md` (cần quyền hiển thị trên ứng dụng khác + truy cập thông báo; server cần có API key).
 
 ## Cấu trúc thư mục
 
@@ -190,6 +192,6 @@ youtube-dub/
       routes/jobs.ts      # API
       services/           # ytdlp, subtitles, audio, stt, translate, tts, limiter
       utils/              # exec, fs, retry, text, errors
-  apk/                    # mã nguồn + APK wrapper Android (WebView)
+  apk/                    # mã nguồn + APK Android bong bóng lồng tiếng (overlay + MediaSession)
   Dockerfile, .dockerignore, .env.example
 ```

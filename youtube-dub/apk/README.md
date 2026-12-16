@@ -1,33 +1,49 @@
-# APK Android — Lồng tiếng YouTube (WebView wrapper)
+# APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` là ứng dụng Android nhỏ (WebView) bọc giao diện web của `youtube-dub`. APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ hỏi địa chỉ server đang chạy (có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ** trên thanh trên cùng).
+`youtube-dub.apk` là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tạm tắt tiếng gốc khi đang đọc.
 
-## Cài đặt & dùng
+APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ hỏi địa chỉ server và có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**.
 
-1. Chép `youtube-dub.apk` sang điện thoại (hoặc tải từ repo), mở file và cho phép **Cài đặt ứng dụng không rõ nguồn gốc** khi được hỏi.
-2. Chạy server `youtube-dub` (local hoặc deploy — xem `../README.md`).
-3. Mở app, nhập địa chỉ server:
+## Cài đặt & cấp quyền
+
+1. Chép `youtube-dub.apk` sang điện thoại (hoặc tải từ repo), mở file và cho phép **Cài đặt ứng dụng không rõ nguồn gốc** khi được hỏi. Bản mới dùng cùng debug keystore nên cài đè trực tiếp lên bản cũ được.
+2. Chạy server `youtube-dub` (local hoặc deploy — xem `../README.md`), nhớ điền `GEMINI_API_KEY` (bắt buộc để dịch) và `GROQ_API_KEY` (bắt buộc với video không có phụ đề) trong `.env`.
+3. Mở app **Lồng tiếng YouTube**, nhập địa chỉ server:
+   - Server chạy ngay trên điện thoại (Termux): `http://127.0.0.1:3000`.
    - Server chạy trên PC cùng mạng Wi-Fi: `http://192.168.x.x:3000` (nhớ mở firewall cổng 3000).
    - Server chạy công khai: `https://loctieng.example.com` (khuyến nghị HTTPS).
-   - Server chạy ngay trên điện thoại bằng Termux: `http://127.0.0.1:3000`.
-   - Có thể bỏ `http://`, app tự thêm.
-4. Bấm **Lưu** để tải giao diện web. Địa chỉ được lưu lại cho lần mở sau.
+4. Bật các quyền trong app:
+   - **Hiển thị bong bóng trên ứng dụng khác** (Overlay / SYSTEM_ALERT_WINDOW) — bắt buộc.
+   - **Truy cập thông báo** — bắt buộc, để đọc MediaSession của YouTube (tên video, thời lượng, vị trí phát). Trong danh sách chọn **Lồng tiếng YouTube** rồi gạt bật.
+   - **Thông báo** (Android 13+) — nên bật để thấy thông báo dịch vụ nền; nếu không bật bong bóng vẫn chạy.
+5. Chọn giọng **Nữ (HoaiMy)** hoặc **Nam (NamMinh)** và tốc độ đọc (1.0x / 1.1x / 1.25x), rồi bấm **Bật bong bóng lồng tiếng**.
+6. Mở YouTube và phát bất kỳ video nào. Bong bóng `VI` sẽ xuất hiện:
+   - Màu xanh dương `…`: đang nhận diện video / phân tích / dịch.
+   - Màu vàng `%`: đang dịch & đọc giọng AI từng đoạn.
+   - Màu xanh lá `VI`: đang phát tiếng Việt khớp video (tiếng gốc tạm tắt khi đang đọc).
+   - Màu đỏ `!`: có lỗi (tự mở bảng điều khiển để xem chi tiết).
+   - Chạm bong bóng để mở bảng: xem tiến độ, **đổi giọng nam/nữ**, **Thử lại**, **Dừng bong bóng**. Kéo bong bóng để di chuyển; vị trí được ghi nhớ.
 
-## Tính năng của wrapper
+## Cách hoạt động
 
-- Toàn màn hình WebView: JavaScript, DOM storage, cookie, phát media không cần chạm lần đầu, cho phép HTTP nội bộ (cleartext), giữ màn hình sáng khi đang dùng.
-- Chọn file audio/video để tải lên (dùng trình chọn file của Android, `<input type="file">`).
-- Tải MP3 lồng tiếng đầy đủ + phụ đề SRT về thư mục **Downloads** của máy (qua DownloadManager; Android 9 trở xuống sẽ hỏi quyền lưu trữ).
-- Chế độ iOS trong web vẫn dùng được; nút Back Android quay lại trang trước trong WebView.
-- Màn hình lỗi tiếng Việt khi mất mạng / sai địa chỉ / lỗi SSL, có nút **Thử lại** và **Đổi máy chủ**.
-- User-Agent được chỉnh nhẹ (bỏ `wv`, `Version/4.0`) để YouTube IFrame ổn định hơn trong WebView.
+- **Nhận diện video**: `DubService` là foreground service (`mediaPlayback`) chạy nền, dùng `NotificationListenerService` + `MediaSessionManager.getActiveSessions()` để đọc metadata và trạng thái phát của YouTube (`com.google.android.youtube`).
+- Server có endpoint `POST /api/jobs/resolve` (`{ title, artist, duration }`) chạy `yt-dlp ytsearch8:` và chấm điểm theo tiêu đề/kênh/thời lượng để tìm đúng video. Kết quả được cache trong bộ nhớ 24 giờ.
+- Nếu không tự nhận diện được (video riêng tư, tên trùng, YouTube không gửi metadata…):
+  - Trong YouTube bấm **Chia sẻ → Lồng tiếng YouTube** (nhận link qua `ACTION_SEND`), hoặc
+  - Mở app bấm **Dán link** và dán link video.
+- **Phát & đồng bộ**: `DubAudioEngine` phát file MP3 từng khối đã tải về bằng `MediaPlayer` qua luồng âm lượng **Accessibility** (`USAGE_ASSISTANCE_ACCESSIBILITY`). Khi có tiếng Việt cho đoạn đang xem, app tạm đặt `STREAM_MUSIC` về 0 để át tiếng gốc; khi YouTube pause/chưa có đoạn tiếng Việt thì trả lại âm lượng cũ. Vòng lặp 40ms ước lượng vị trí video từ `PlaybackState` (`position + elapsed × speed`), tự sửa lệch > 120ms và bám tốc độ phát của YouTube.
+- **Tải trước**: audio khối hiện tại + 2 khối kế tiếp được tải về `cacheDir/dub/<jobId>/chunk_N.mp3`; khối đang xem được ưu tiên qua `/priority`; khối lỗi được thử lại tự động.
+- Nếu app YouTube đóng hoặc không còn phiên phát, bong bóng tự ẩn sau ~3.5 giây (trừ khi đang lồng tiếng theo link dán/chia sẻ).
 
 ## Giới hạn đã biết
 
-- Bản này **đã build và kiểm tra chữ ký (apksigner verify OK, aapt dump badging OK)** nhưng **chưa cài thử trên điện thoại thật/emulator** trong môi trường Termux này. Nếu YouTube báo lỗi phát trong WebView (ví dụ video cấm nhúng), hãy thử tải video lên ở mục dự phòng hoặc dùng trình duyệt Chrome.
-- APK ký bằng **debug keystore** (`build/debug.keystore`, không commit) — phù hợp dùng cá nhân. Muốn phát hành rộng rãi hãy tự ký bằng keystore riêng.
-- App cần server chạy được; bản thân APK không tự chạy server. Server chạy trên điện thoại qua Termux cần được bật trước khi mở app.
-- Không có tính năng tải video YouTube về máy; chỉ là lớp vỏ của web app.
+- **Cần API key trên server**: chưa có `GEMINI_API_KEY` / `GROQ_API_KEY` thì server báo lỗi tiếng Việt và bong bóng hiện `!` kèm hướng dẫn; không thể dịch/đọc nếu thiếu key.
+- Đồng bộ dựa trên vị trí MediaSession do YouTube cung cấp; tùy phiên bản YouTube/HyperOS, vị trí có thể cập nhật không đều, khi đó audio tự seek bù (sai lệch thực tế có thể lớn hơn mức lý tưởng 120ms).
+- Việc tắt tiếng gốc bằng cách hạ `STREAM_MUSIC` về 0 sẽ tạm ảnh hưởng mọi âm thanh media khác trên máy trong lúc đọc; âm lượng được trả lại khi pause/ẩn bong bóng/tắt dịch vụ. Trên một số bản ROM (HyperOS/MIUI) hệ thống có thể chặn đổi âm lượng luồng này — khi đó sẽ nghe cả tiếng gốc lẫn tiếng Việt.
+- Một số video không cho tải/phụ đề sẽ báo lỗi; có thể dùng web app (nút **Mở web**) để tải file lên hoặc tải MP3/SRT.
+- Bản APK dùng **debug keystore** (`build/debug.keystore`, không commit) — phù hợp dùng cá nhân. Muốn phát hành rộng rãi hãy tự ký bằng keystore riêng.
+- Bản này đã build và kiểm tra chữ ký (`apksigner verify`), nhưng **chưa có thiết bị/emulator để kiểm thử UI thực tế** trong môi trường build; các phần cần kiểm chứng trên máy thật: quyền Truy cập thông báo trên HyperOS, tắt tiếng STREAM_MUSIC, độ ổn định metadata MediaSession của YouTube.
+- Không có tính năng tải video YouTube về máy. Web app vẫn dùng được song song qua trình duyệt hoặc nút **Mở web**.
 
 ## Build lại từ mã nguồn
 
@@ -39,13 +55,13 @@ bash build.sh
 ```
 
 Script sẽ:
-1. Tải `android.jar` (Android 14) vào `build/android.jar` nếu chưa có (nguồn: `Sable/android-platforms`).
+1. Tải `android.jar` (Android 14) vào `build/android.jar` nếu chưa có.
 2. Sinh `R.java` bằng `aapt`.
-3. Biên dịch `src/com/loctieng/youtube/MainActivity.java` bằng `javac` (`-source 8 -target 8`).
+3. Biên dịch toàn bộ `src/com/loctieng/youtube/*.java` bằng `javac` (`-source 8 -target 8`).
 4. Chuyển sang DEX bằng `d8 --min-api 24`, đóng gói bằng `aapt`, căn chỉnh `zipalign`.
-5. Ký bằng keystore debug (`build/debug.keystore`, tự tạo) với `apksigner` (v1/v2/v3) → `apk/youtube-dub.apk`.
+5. Ký bằng keystore debug (`build/debug.keystore`, tự tạo) với `apksigner` → `apk/youtube-dub.apk`.
 
-Thông tin APK: package `com.loctieng.youtube`, minSdk 24 (Android 7.0), targetSdk 34 (Android 14), dung lượng ~21 KB, quyền `INTERNET` + `WRITE_EXTERNAL_STORAGE` (chỉ Android ≤ 9).
+Thông tin APK: package `com.loctieng.youtube`, minSdk 24 (Android 7.0), targetSdk 34 (Android 14), quyền `INTERNET`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `MODIFY_AUDIO_SETTINGS`.
 
 ## Cấu trúc thư mục
 
@@ -54,10 +70,16 @@ apk/
   AndroidManifest.xml
   build.sh
   res/
-    drawable/ic_launcher.xml   # icon vector
+    drawable/ic_launcher.xml   # icon app
+    drawable/ic_bubble.xml     # icon thông báo nền
     values/strings.xml         # tên app
   src/com/loctieng/youtube/
-    MainActivity.java          # toàn bộ logic WebView wrapper
+    MainActivity.java          # màn hình cài đặt: server, quyền, giọng, nhận link chia sẻ
+    DubService.java            # foreground service: MediaSession, resolve/job, poll, tải khối, UI state
+    DubNotificationListener.java # NotificationListenerService để lấy quyền đọc MediaSession
+    DubAudioEngine.java        # MediaPlayer + đồng bộ timeline + tắt tiếng gốc
+    OverlayBubble.java         # cửa sổ nổi: bong bóng + bảng điều khiển
+    DubApi.java                # HTTP client gọi server youtube-dub
   youtube-dub.apk              # APK đã build (ký debug)
   build/                       # file tạm + android.jar + keystore (không commit)
 ```

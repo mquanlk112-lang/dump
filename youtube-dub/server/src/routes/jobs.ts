@@ -24,6 +24,7 @@ import { ensureProcessing } from '../core/processor';
 import { chunkFile, fullAudioFile, videoDir } from '../paths';
 import { buildSrt, detectOriginalLanguage, pickSubtitleTrack } from '../services/subtitles';
 import { getInfo, normalizeYouTubeUrl } from '../services/ytdlp';
+import { resolveVideo } from '../services/resolve';
 import {
   concatMp3,
   contentDisposition,
@@ -214,6 +215,18 @@ router.post(
     const bundle = await loadBundle(jobId);
     if (!bundle) throw new AppError('Không tạo được tác vụ lồng tiếng.', 500);
     res.json({ job: publicJob(bundle) });
+  }),
+);
+
+// Nhận diện video YouTube đang phát từ metadata (tiêu đề + kênh + thời lượng) cho bong bóng Android.
+router.post(
+  '/resolve',
+  wrap(async (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title : '';
+    const artist = typeof req.body?.artist === 'string' ? req.body.artist : '';
+    const duration = req.body?.duration === undefined ? undefined : Number(req.body.duration);
+    const resolved = await resolveVideo({ title, artist, duration });
+    res.json(resolved);
   }),
 );
 

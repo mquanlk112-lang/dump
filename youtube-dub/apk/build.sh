@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build APK WebView wrapper cho youtube-dub.
+# Build APK bong bóng lồng tiếng YouTube (overlay + MediaSession + audio đồng bộ).
 # Cần: javac, keytool, zip, curl (hoặc có sẵn build/android.jar) và các gói Termux:
 #   pkg install aapt d8 apksigner zipalign openjdk-17
 set -euo pipefail
@@ -27,7 +27,7 @@ aapt package -f -m -J "$B/gen" -M AndroidManifest.xml -S res -I "$B/android.jar"
 
 echo "[apk] biên dịch Java..."
 if ! javac -encoding UTF-8 -source 8 -target 8 -classpath "$B/android.jar" -d "$B/obj" \
-  "$B/gen/com/loctieng/youtube/R.java" src/com/loctieng/youtube/MainActivity.java 2>"$B/javac.log"; then
+  "$B/gen/com/loctieng/youtube/R.java" $(find src/com/loctieng/youtube -name '*.java' | sort) 2>"$B/javac.log"; then
   cat "$B/javac.log"
   exit 1
 fi

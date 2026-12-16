@@ -3,336 +3,758 @@ package com.loctieng.youtube;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.DownloadManager;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
-import android.webkit.DownloadListener;
-import android.webkit.SslErrorHandler;
-import android.webkit.URLUtil;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Màn hình cài đặt: máy chủ, quyền, giọng đọc, bật/tắt bong bóng + nhận link chia sẻ từ YouTube. */
 public class MainActivity extends Activity {
-    private static final String PREFS = "dub_app";
-    private static final String KEY_SERVER = "server_url";
-    private static final int REQ_FILE = 1001;
-    private static final int REQ_STORAGE = 1002;
+    private static final int REQ_NOTIF = 1001;
+    private static final int BG = 0xFF0B0D12;
+    private static final int CARD = 0xFF121826;
+    private static final int TEXT = 0xFFEEF1F6;
+    private static final int MUTED = 0xFF9AA4B2;
+    private static final int ACCENT = 0xFF6D8BFF;
 
-    private WebView webView;
-    private TextView barSubtitle;
-    private View errorView;
-    private TextView errorText;
+    private SharedPreferences prefs;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private boolean destroyed = false;
+
     private String serverUrl = "";
-    private boolean pageError = false;
-    private ValueCallback<Uri[]> filePathCallback;
+    private String voice = "female";
+    private double rate = 1.0;
+    private boolean pendingStart = false;
+    private String pendingForcedUrl = null;
+    private String promptedFor = "";
+    private String serverCheckState = "Chưa kiểm tra";
+    private boolean serverCheckOk = false;
+    private boolean checkingServer = false;
+    private int healthCheckSeq = 0;
 
-    private boolean pendingDownload = false;
-    private String pendingUrl, pendingUa, pendingDisposition, pendingMime, pendingFallback;
+    private TextView tvServer;
+    private TextView tvServerCheck;
+    private TextView tvOverlayState;
+    private TextView tvListenerState;
+    private TextView tvNotifState;
+    private TextView btnOverlay;
+    private TextView btnListener;
+    private TextView btnNotif;
+    private LinearLayout notifRow;
+    private TextView btnFemale;
+    private TextView btnMale;
+    private TextView btnRate10;
+    private TextView btnRate11;
+    private TextView btnRate125;
+    private TextView btnToggle;
+    private TextView tvServiceState;
+    private TextView tvServiceDetail;
+
+    private final Runnable tickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            refreshDynamic();
+            uiHandler.postDelayed(this, 600);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(0xFF0C0F17);
         getWindow().setNavigationBarColor(0xFF0B0D12);
 
-        LinearLayout shell = new LinearLayout(this);
-        shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackgroundColor(0xFF0B0D12);
+        prefs = getSharedPreferences(DubService.PREFS, MODE_PRIVATE);
+        serverUrl = DubService.normalizeServerUrl(prefs.getString(DubService.KEY_SERVER, ""));
+        if (serverUrl == null) serverUrl = "";
+        voice = "male".equals(prefs.getString(DubService.KEY_VOICE, "female")) ? "male" : "female";
+        rate = DubService.normalizeRate(prefs.getFloat(DubService.KEY_RATE, 1.0f));
 
-        // Thanh trên cùng: tên app + địa chỉ máy chủ + nút đổi máy chủ
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF121621);
-        bar.setPadding(dp(14), dp(8), dp(10), dp(8));
-
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView title = new TextView(this);
-        title.setText("Lồng tiếng YouTube");
-        title.setTextColor(0xFFEEF1F6);
-        title.setTextSize(15f);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        titles.addView(title);
-        barSubtitle = new TextView(this);
-        barSubtitle.setTextColor(0xFF9AA4B2);
-        barSubtitle.setTextSize(11f);
-        barSubtitle.setSingleLine(true);
-        barSubtitle.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        titles.addView(barSubtitle);
-        bar.addView(titles);
-
-        TextView changeBtn = makeButton("Đổi máy chủ", 0xFF1E2638, 0xFFC7D2FE);
-        changeBtn.setTextSize(12f);
-        changeBtn.setOnClickListener(v -> showServerDialog(false));
-        bar.addView(changeBtn);
-        shell.addView(bar);
-
-        // WebView + màn hình lỗi phủ lên trên
-        FrameLayout content = new FrameLayout(this);
-        content.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        webView = new WebView(this);
-        webView.setBackgroundColor(0xFF0B0D12);
-        content.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        errorView = buildErrorView();
-        errorView.setVisibility(View.GONE);
-        content.addView(errorView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        shell.addView(content);
-        setContentView(shell);
-
-        configureWebView();
-
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        serverUrl = prefs.getString(KEY_SERVER, "");
-        if (TextUtils.isEmpty(serverUrl)) {
-            showServerDialog(true);
-        } else {
-            updateBarSubtitle();
-            loadServer(serverUrl);
+        buildUi();
+        handleIntent(getIntent());
+        refreshDynamic();
+        if (!serverUrl.isEmpty()) checkServer();
+        if (pendingForcedUrl == null && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !prefs.getBoolean("notif_asked", false)) {
+            prefs.edit().putBoolean("notif_asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
         }
     }
 
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private TextView makeButton(String label, int bgColor, int textColor) {
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radiusDp));
+        return drawable;
+    }
+
+    private TextView tv(String content, float sp, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(content);
+        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        if (bold) view.setTypeface(null, Typeface.BOLD);
+        return view;
+    }
+
+    private TextView makeButton(String label, int bg, int fg) {
         TextView button = new TextView(this);
         button.setText(label);
-        button.setTextColor(textColor);
-        button.setTextSize(13f);
-        button.setTypeface(null, android.graphics.Typeface.BOLD);
+        button.setTextColor(fg);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        button.setTypeface(null, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(14), dp(9), dp(14), dp(9));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
-        bg.setCornerRadius(dp(10));
-        button.setBackground(bg);
+        button.setPadding(dp(12), dp(9), dp(12), dp(9));
+        button.setBackground(rounded(bg, 10));
         button.setClickable(true);
         button.setFocusable(true);
         return button;
     }
 
-    private View buildErrorView() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setBackgroundColor(0xFF0B0D12);
-        box.setPadding(dp(28), dp(28), dp(28), dp(28));
-
-        TextView icon = new TextView(this);
-        icon.setText("⚠️");
-        icon.setTextSize(42f);
-        icon.setGravity(Gravity.CENTER);
-        box.addView(icon);
-
-        errorText = new TextView(this);
-        errorText.setTextColor(0xFFFEE2E2);
-        errorText.setTextSize(15f);
-        errorText.setGravity(Gravity.CENTER);
-        errorText.setLineSpacing(dp(4), 1f);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tp.topMargin = dp(12);
-        box.addView(errorText, tp);
-
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ap.topMargin = dp(20);
-        box.addView(actions, ap);
-
-        TextView retry = makeButton("Thử lại", 0xFF6D8BFF, Color.WHITE);
-        retry.setOnClickListener(v -> {
-            hideError();
-            if (!TextUtils.isEmpty(serverUrl)) {
-                pageError = false;
-                webView.loadUrl(serverUrl + "/");
-            } else {
-                showServerDialog(true);
-            }
-        });
-        actions.addView(retry);
-
-        TextView change = makeButton("Đổi máy chủ", 0xFF1E2638, 0xFFC7D2FE);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cp.leftMargin = dp(10);
-        actions.addView(change, cp);
-        change.setOnClickListener(v -> showServerDialog(false));
-        return box;
+    private LinearLayout.LayoutParams matchParams(int topMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topMarginDp);
+        return lp;
     }
 
-    private void showError(String message) {
-        errorText.setText(message);
-        errorView.setVisibility(View.VISIBLE);
-        webView.setVisibility(View.INVISIBLE);
-    }
-
-    private void hideError() {
-        errorView.setVisibility(View.GONE);
-        webView.setVisibility(View.VISIBLE);
-    }
-
-    private void configureWebView() {
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
-        // Bỏ dấu hiệu "wv"/"Version/4.0" để YouTube IFrame nhận trình phát ổn định hơn.
-        String ua = s.getUserAgentString();
-        if (ua != null) {
-            String clean = ua.replace("; wv", "")
-                    .replaceAll("Version/\\d+(?:\\.\\d+)*\\s*", "")
-                    .replaceAll("\\s{2,}", " ");
-            if (!clean.equals(ua)) s.setUserAgentString(clean);
+    private LinearLayout makeCard(LinearLayout parent, String heading) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(CARD, 16));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        parent.addView(card, matchParams(12));
+        if (heading != null && !heading.isEmpty()) {
+            TextView title = tv(heading, 13f, ACCENT, true);
+            title.setLetterSpacing(0.03f);
+            card.addView(title);
         }
+        return card;
+    }
 
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(webView, true);
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
 
-        webView.setWebViewClient(new DubWebViewClient());
-        webView.setWebChromeClient(new DubChromeClient());
+    private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
 
-        webView.setDownloadListener(new DownloadListener() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(18), dp(16), dp(28));
+        scroll.addView(root);
+
+        TextView heading = tv("Lồng tiếng YouTube", 22f, TEXT, true);
+        root.addView(heading);
+        TextView sub = tv("Bong bóng AI tự dịch và đọc tiếng Việt khi bố xem YouTube", 13f, MUTED, false);
+        sub.setLineSpacing(dp(2), 1f);
+        root.addView(sub, matchParams(3));
+
+        // ------ Máy chủ ------
+        LinearLayout serverCard = makeCard(root, "MÁY CHỦ");
+        tvServer = tv("Chưa cấu hình", 14f, TEXT, true);
+        tvServer.setSingleLine(true);
+        tvServer.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        serverCard.addView(tvServer, matchParams(8));
+        tvServerCheck = tv("Chưa kiểm tra", 12f, MUTED, false);
+        tvServerCheck.setLineSpacing(dp(2), 1f);
+        serverCard.addView(tvServerCheck, matchParams(3));
+        LinearLayout serverRow = row();
+        TextView btnServer = makeButton("Đổi máy chủ", 0xFF1E2638, 0xFFC7D2FE);
+        btnServer.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
-                String fallback = guessFallbackName(url, mimetype);
-                String name;
-                if (!TextUtils.isEmpty(contentDisposition)) {
-                    name = URLUtil.guessFileName(url, contentDisposition, mimetype);
-                } else {
-                    name = fallback;
-                }
-                if (TextUtils.isEmpty(name)) name = fallback;
-                enqueueDownload(url, userAgent, name);
+            public void onClick(View v) {
+                showServerDialog();
             }
         });
-    }
-
-    private String guessFallbackName(String url, String mime) {
-        Uri uri = Uri.parse(url);
-        String path = uri.getPath() == null ? "" : uri.getPath();
-        if (path.endsWith(".srt")) return "phu-de-tieng-viet.srt";
-        if (mime != null && mime.contains("mpeg")) return "long-tieng.mp3";
-        if (mime != null && mime.startsWith("video/")) return "video.mp4";
-        return "long-tieng.mp3";
-    }
-
-    private void enqueueDownload(String url, String userAgent, String filename) {
-        if (Build.VERSION.SDK_INT < 29
-                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            pendingDownload = true;
-            pendingUrl = url;
-            pendingUa = userAgent;
-            pendingFallback = filename;
-            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
-            return;
-        }
-        startDownload(url, userAgent, filename);
-    }
-
-    private void startDownload(String url, String userAgent, String filename) {
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-            if (!TextUtils.isEmpty(userAgent)) {
-                try {
-                    req.addRequestHeader("User-Agent", userAgent);
-                } catch (Exception ignored) {
-                }
+        serverRow.addView(btnServer);
+        TextView btnCheck = makeButton("Kiểm tra kết nối", 0xFF1E2638, 0xFFC7D2FE);
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        checkLp.leftMargin = dp(8);
+        btnCheck.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkServer();
             }
-            req.setTitle(filename);
-            req.setDescription("Đang tải từ Lồng tiếng YouTube");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
-            dm.enqueue(req);
-            Toast.makeText(this, "Đang tải về thư mục Downloads: " + filename, Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            } catch (Exception ignored) {
-                Toast.makeText(this, "Không tải được file. Hãy mở trang bằng trình duyệt để tải.", Toast.LENGTH_LONG).show();
+        });
+        serverRow.addView(btnCheck, checkLp);
+        serverCard.addView(serverRow, matchParams(10));
+
+        // ------ Quyền ------
+        LinearLayout permCard = makeCard(root, "QUYỀN CẦN THIẾT");
+
+        LinearLayout overlayRow = row();
+        LinearLayout overlayTexts = new LinearLayout(this);
+        overlayTexts.setOrientation(LinearLayout.VERTICAL);
+        overlayTexts.addView(tv("Hiển thị bong bóng trên ứng dụng khác", 13f, TEXT, false));
+        tvOverlayState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        overlayTexts.addView(tvOverlayState, matchParams(2));
+        overlayRow.addView(overlayTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnOverlay = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnOverlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOverlaySettings();
             }
+        });
+        overlayRow.addView(btnOverlay);
+        permCard.addView(overlayRow, matchParams(12));
+
+        LinearLayout listenerRow = row();
+        LinearLayout listenerTexts = new LinearLayout(this);
+        listenerTexts.setOrientation(LinearLayout.VERTICAL);
+        listenerTexts.addView(tv("Truy cập thông báo (đọc video YouTube đang phát)", 13f, TEXT, false));
+        tvListenerState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        listenerTexts.addView(tvListenerState, matchParams(2));
+        listenerRow.addView(listenerTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnListener = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnListener.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openListenerSettings();
+            }
+        });
+        listenerRow.addView(btnListener);
+        permCard.addView(listenerRow, matchParams(12));
+        TextView listenerHint = tv("Trong danh sách, chọn “Lồng tiếng YouTube” rồi gạt bật.", 11.5f, MUTED, false);
+        listenerHint.setLineSpacing(dp(2), 1f);
+        permCard.addView(listenerHint, matchParams(5));
+
+        notifRow = row();
+        LinearLayout notifTexts = new LinearLayout(this);
+        notifTexts.setOrientation(LinearLayout.VERTICAL);
+        notifTexts.addView(tv("Cho phép gửi thông báo (chạy nền)", 13f, TEXT, false));
+        tvNotifState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        notifTexts.addView(tvNotifState, matchParams(2));
+        notifRow.addView(notifTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnNotif = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnNotif.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                requestNotificationPermission();
+            }
+        });
+        notifRow.addView(btnNotif);
+        permCard.addView(notifRow, matchParams(12));
+        if (Build.VERSION.SDK_INT < 33) notifRow.setVisibility(View.GONE);
+
+        // ------ Giọng đọc ------
+        LinearLayout voiceCard = makeCard(root, "GIỌNG ĐỌC");
+        LinearLayout voiceRow = row();
+        btnFemale = makeButton("Giọng nữ — HoaiMy", 0xFF1E293B, 0xFFCBD5E1);
+        btnFemale.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectVoice("female");
+            }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        flp.rightMargin = dp(4);
+        voiceRow.addView(btnFemale, flp);
+        btnMale = makeButton("Giọng nam — NamMinh", 0xFF1E293B, 0xFFCBD5E1);
+        btnMale.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectVoice("male");
+            }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.leftMargin = dp(4);
+        voiceRow.addView(btnMale, mlp);
+        voiceCard.addView(voiceRow, matchParams(10));
+
+        TextView rateLabel = tv("Tốc độ đọc", 12f, MUTED, false);
+        voiceCard.addView(rateLabel, matchParams(12));
+        LinearLayout rateRow = row();
+        btnRate10 = makeButton("1.0x", 0xFF1E293B, 0xFFCBD5E1);
+        btnRate11 = makeButton("1.1x", 0xFF1E293B, 0xFFCBD5E1);
+        btnRate125 = makeButton("1.25x", 0xFF1E293B, 0xFFCBD5E1);
+        View.OnClickListener rateClick = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (v == btnRate10) selectRate(1.0);
+                else if (v == btnRate11) selectRate(1.1);
+                else selectRate(1.25);
+            }
+        };
+        btnRate10.setOnClickListener(rateClick);
+        btnRate11.setOnClickListener(rateClick);
+        btnRate125.setOnClickListener(rateClick);
+        LinearLayout.LayoutParams r1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r1.rightMargin = dp(4);
+        rateRow.addView(btnRate10, r1);
+        LinearLayout.LayoutParams r2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r2.leftMargin = dp(4);
+        r2.rightMargin = dp(4);
+        rateRow.addView(btnRate11, r2);
+        LinearLayout.LayoutParams r3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r3.leftMargin = dp(4);
+        rateRow.addView(btnRate125, r3);
+        voiceCard.addView(rateRow, matchParams(7));
+
+        // ------ Điều khiển ------
+        LinearLayout controlCard = makeCard(root, "ĐIỀU KHIỂN");
+        btnToggle = tv("Bật bong bóng lồng tiếng", 15f, Color.WHITE, true);
+        btnToggle.setGravity(Gravity.CENTER);
+        btnToggle.setPadding(dp(14), dp(14), dp(14), dp(14));
+        btnToggle.setBackground(rounded(ACCENT, 14));
+        btnToggle.setClickable(true);
+        btnToggle.setFocusable(true);
+        btnToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onToggleBubble();
+            }
+        });
+        controlCard.addView(btnToggle, matchParams(10));
+
+        tvServiceState = tv("Bong bóng đang tắt", 12.5f, TEXT, true);
+        controlCard.addView(tvServiceState, matchParams(12));
+        tvServiceDetail = tv("Bấm nút trên rồi mở YouTube để bắt đầu.", 12f, MUTED, false);
+        tvServiceDetail.setLineSpacing(dp(2), 1f);
+        controlCard.addView(tvServiceDetail, matchParams(3));
+
+        LinearLayout toolsRow = row();
+        TextView btnPaste = makeButton("Dán link", 0xFF1E2638, 0xFFC7D2FE);
+        btnPaste.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showPasteLinkDialog();
+            }
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        plp.rightMargin = dp(4);
+        toolsRow.addView(btnPaste, plp);
+        TextView btnYt = makeButton("Mở YouTube", 0xFF1E2638, 0xFFC7D2FE);
+        btnYt.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openYouTube();
+            }
+        });
+        LinearLayout.LayoutParams ylp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ylp.leftMargin = dp(4);
+        ylp.rightMargin = dp(4);
+        toolsRow.addView(btnYt, ylp);
+        TextView btnWeb = makeButton("Mở web", 0xFF1E2638, 0xFFC7D2FE);
+        btnWeb.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openWebUi();
+            }
+        });
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wlp.leftMargin = dp(4);
+        toolsRow.addView(btnWeb, wlp);
+        controlCard.addView(toolsRow, matchParams(12));
+
+        // ------ Hướng dẫn ------
+        LinearLayout helpCard = makeCard(root, "CÁCH DÙNG");
+        TextView help = tv(
+                "1. Bật đủ 3 quyền ở trên rồi bấm “Bật bong bóng lồng tiếng”.\n"
+                        + "2. Mở YouTube và phát video bất kỳ. Bong bóng tự nhận video, phát hiện ngôn ngữ, dịch và đọc tiếng Việt khớp với video.\n"
+                        + "3. Chạm bong bóng để xem tiến độ, đổi giọng nam/nữ hoặc dừng; kéo để di chuyển.\n"
+                        + "4. Nếu không tự nhận ra video: trong YouTube bấm Chia sẻ → chọn “Lồng tiếng YouTube”, hoặc bấm “Dán link” ở đây.\n"
+                        + "5. Muốn tải MP3/SRT hoặc tải file lên: bấm “Mở web” (cần server có API key).",
+                12f, MUTED, false);
+        help.setLineSpacing(dp(3), 1f);
+        helpCard.addView(help, matchParams(8));
+
+        setContentView(scroll);
+        updateVoiceRateStyles();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+        refreshDynamic();
+        if (pendingForcedUrl != null) {
+            promptedFor = "";
+            tryAutoStartPending();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshDynamic();
+        uiHandler.removeCallbacks(tickRunnable);
+        uiHandler.postDelayed(tickRunnable, 600);
+        tryAutoStartPending();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        uiHandler.removeCallbacks(tickRunnable);
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        uiHandler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQ_STORAGE || !pendingDownload) return;
-        pendingDownload = false;
-        String url = pendingUrl, ua = pendingUa, name = pendingFallback;
-        pendingUrl = pendingUa = pendingFallback = null;
-        startDownload(url, ua, name);
-    }
-
-    private String normalizeServer(String raw) {
-        if (raw == null) return null;
-        String value = raw.trim();
-        if (value.isEmpty()) return null;
-        if (!value.matches("(?i)^https?://.*")) value = "http://" + value;
-        while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
-        try {
-            Uri uri = Uri.parse(value);
-            String scheme = uri.getScheme();
-            if (scheme == null) return null;
-            scheme = scheme.toLowerCase();
-            if (!scheme.equals("http") && !scheme.equals("https")) return null;
-            if (TextUtils.isEmpty(uri.getHost())) return null;
-            return scheme + "://" + value.substring(uri.getScheme().length() + 3);
-        } catch (Exception e) {
-            return null;
+        if (requestCode == REQ_NOTIF) {
+            refreshDynamic();
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                promptedFor = "";
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        tryAutoStartPending();
+                    }
+                });
+            }
         }
     }
 
-    private void showServerDialog(boolean firstRun) {
+    // ------------------------- Nhận link chia sẻ / bắt đầu bong bóng -------------------------
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        String candidate = null;
+        if (Intent.ACTION_SEND.equals(action)) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (text == null || text.trim().isEmpty()) text = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            candidate = extractYoutubeUrl(text);
+        } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+            candidate = extractYoutubeUrl(intent.getData().toString());
+        }
+        if (candidate != null) {
+            pendingForcedUrl = candidate;
+            pendingStart = false;
+            promptedFor = "";
+        }
+    }
+
+    private String extractYoutubeUrl(String text) {
+        if (text == null) return null;
+        Pattern pattern = Pattern.compile(
+                "(?:https?://)?(?:www\\.|m\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s<>\"']+",
+                Pattern.CASE_INSENSITIVE);
+        Matcher matcher = pattern.matcher(text);
+        if (!matcher.find()) return null;
+        String url = matcher.group();
+        while (url.length() > 0 && ".,;)]}\"'".indexOf(url.charAt(url.length() - 1)) >= 0) {
+            url = url.substring(0, url.length() - 1);
+        }
+        if (!url.toLowerCase().startsWith("http")) url = "https://" + url;
+        return DubService.normalizeServerUrl(url);
+    }
+
+    private void tryAutoStartPending() {
+        if (pendingForcedUrl == null && !pendingStart) return;
+        if (serverUrl.isEmpty()) {
+            if (!"server".equals(promptedFor)) {
+                promptedFor = "server";
+                showServerDialog();
+            }
+            return;
+        }
+        if (!DubService.hasOverlayAccess(this)) {
+            if (!"overlay".equals(promptedFor)) {
+                promptedFor = "overlay";
+                Toast.makeText(this, "Hãy bật quyền “Hiển thị trên ứng dụng khác” cho Lồng tiếng YouTube.", Toast.LENGTH_LONG).show();
+                openOverlaySettings();
+            }
+            return;
+        }
+        if (!DubService.hasNotificationAccess(this)) {
+            if (!"listener".equals(promptedFor)) {
+                promptedFor = "listener";
+                Toast.makeText(this, "Hãy bật quyền Truy cập thông báo cho Lồng tiếng YouTube.", Toast.LENGTH_LONG).show();
+                openListenerSettings();
+            }
+            return;
+        }
+        String url = pendingForcedUrl;
+        boolean moveBack = url != null;
+        pendingForcedUrl = null;
+        pendingStart = false;
+        promptedFor = "";
+        startBubble(url, moveBack);
+    }
+
+    private void startBubble(String forcedUrl, boolean moveBack) {
+        Intent intent = new Intent(this, DubService.class).setAction(DubService.ACTION_START);
+        if (forcedUrl != null && !forcedUrl.isEmpty()) {
+            intent.putExtra(DubService.EXTRA_URL, forcedUrl);
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+            else startService(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Không khởi động được dịch vụ nền. Hãy thử lại.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (moveBack) {
+            moveTaskToBack(true);
+        } else {
+            Toast.makeText(this, "Đã bật bong bóng. Mở YouTube và phát video nhé!", Toast.LENGTH_LONG).show();
+        }
+        uiHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                refreshDynamic();
+            }
+        }, 450);
+    }
+
+    private void onToggleBubble() {
+        if (DubService.isRunning()) {
+            pendingStart = false;
+            pendingForcedUrl = null;
+            promptedFor = "";
+            try {
+                startService(new Intent(this, DubService.class).setAction(DubService.ACTION_STOP));
+            } catch (Exception ignored) {
+            }
+            Toast.makeText(this, "Đã tắt bong bóng.", Toast.LENGTH_SHORT).show();
+            uiHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    refreshDynamic();
+                }
+            }, 350);
+            return;
+        }
+        pendingForcedUrl = null;
+        pendingStart = true;
+        promptedFor = "";
+        tryAutoStartPending();
+    }
+
+    private void showPasteLinkDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(8), dp(22), dp(4));
+        TextView hint = tv("Dán link video YouTube (youtube.com/watch?v=... hoặc youtu.be/...). Bong bóng sẽ tự lồng tiếng khi bố phát video đó trên YouTube.",
+                13f, MUTED, false);
+        hint.setLineSpacing(dp(3), 1f);
+        box.addView(hint);
 
-        TextView hint = new TextView(this);
-        hint.setText("Nhập địa chỉ server đang chạy youtube-dub.\nVí dụ: http://192.168.1.10:3000 hoặc https://loctieng.example.com\nNếu server chạy ngay trên điện thoại (Termux): http://127.0.0.1:3000");
-        hint.setTextColor(0xFF9AA4B2);
-        hint.setTextSize(13f);
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("https://www.youtube.com/watch?v=...");
+        input.setSingleLine(true);
+        input.setTextColor(TEXT);
+        input.setHintTextColor(0xFF6F7A8B);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ip.topMargin = dp(12);
+        box.addView(input, ip);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Dán link YouTube");
+        builder.setView(box);
+        builder.setPositiveButton("Bắt đầu", null);
+        builder.setNegativeButton("Huỷ", null);
+        final AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String url = extractYoutubeUrl(input.getText().toString());
+                        if (url == null) {
+                            input.setError("Link YouTube không hợp lệ. Ví dụ: https://youtu.be/...");
+                            return;
+                        }
+                        dialog.dismiss();
+                        pendingForcedUrl = url;
+                        pendingStart = false;
+                        promptedFor = "";
+                        tryAutoStartPending();
+                    }
+                });
+                input.requestFocus();
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+        });
+        dialog.show();
+    }
+
+    // ------------------------- Mở cài đặt / ứng dụng khác -------------------------
+
+    private void openOverlaySettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void openListenerSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
+    }
+
+    private void openYouTube() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage("com.google.android.youtube");
+        if (launch == null) {
+            launch = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"));
+        }
+        try {
+            startActivity(launch);
+        } catch (Exception e) {
+            Toast.makeText(this, "Không mở được YouTube trên máy này.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openWebUi() {
+        if (serverUrl.isEmpty()) {
+            showServerDialog();
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl + "/")));
+        } catch (Exception e) {
+            Toast.makeText(this, "Không mở được trình duyệt.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ------------------------- Máy chủ -------------------------
+
+    private void checkServer() {
+        if (serverUrl.isEmpty()) {
+            serverCheckState = "Chưa cấu hình";
+            serverCheckOk = false;
+            checkingServer = false;
+            updateServerViews();
+            return;
+        }
+        final String target = serverUrl;
+        final int seq = ++healthCheckSeq;
+        checkingServer = true;
+        serverCheckState = "Đang kiểm tra kết nối…";
+        serverCheckOk = false;
+        updateServerViews();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String state;
+                boolean ok = false;
+                try {
+                    DubApi.Health health = new DubApi(target).health();
+                    ok = health.ok;
+                    if (ok) {
+                        boolean missingGemini = !health.geminiConfigured;
+                        boolean missingGroq = !health.groqConfigured;
+                        if (missingGemini && missingGroq) {
+                            state = "Đã kết nối • thiếu GEMINI_API_KEY và GROQ_API_KEY";
+                        } else if (missingGemini) {
+                            state = "Đã kết nối • thiếu GEMINI_API_KEY (cần để dịch)";
+                        } else if (missingGroq) {
+                            state = "Đã kết nối • thiếu GROQ_API_KEY (chỉ cần khi video không có phụ đề)";
+                        } else {
+                            state = "Đã kết nối • đã có đủ API key";
+                        }
+                    } else {
+                        state = "Máy chủ báo lỗi.";
+                    }
+                } catch (Exception e) {
+                    ok = false;
+                    state = e.getMessage() != null ? e.getMessage() : "Không kết nối được máy chủ.";
+                }
+                final String finalState = state;
+                final boolean finalOk = ok;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || seq != healthCheckSeq) return;
+                        checkingServer = false;
+                        serverCheckOk = finalOk;
+                        serverCheckState = finalState;
+                        updateServerViews();
+                    }
+                });
+            }
+        }, "dub-health").start();
+    }
+
+    private void updateServerViews() {
+        if (tvServer == null) return;
+        tvServer.setText(serverUrl.isEmpty() ? "Chưa cấu hình" : serverUrl);
+        tvServerCheck.setText(serverCheckState);
+        if (serverCheckOk) {
+            tvServerCheck.setTextColor(0xFF4ADE80);
+        } else if (checkingServer) {
+            tvServerCheck.setTextColor(MUTED);
+        } else if (serverUrl.isEmpty()) {
+            tvServerCheck.setTextColor(0xFFFBBF24);
+        } else {
+            tvServerCheck.setTextColor(0xFFFCA5A5);
+        }
+    }
+
+    private void showServerDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), dp(4));
+        TextView hint = tv("Nhập địa chỉ server youtube-dub.\nVí dụ: http://192.168.1.10:3000, link https công khai của server, hoặc http://127.0.0.1:3000 nếu server chạy ngay trên điện thoại (Termux).",
+                13f, MUTED, false);
         hint.setLineSpacing(dp(3), 1f);
         box.addView(hint);
 
@@ -340,185 +762,148 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setHint("http://192.168.1.10:3000");
         input.setSingleLine(true);
-        input.setTextColor(0xFFEEF1F6);
+        input.setTextColor(TEXT);
         input.setHintTextColor(0xFF6F7A8B);
-        if (!TextUtils.isEmpty(serverUrl)) input.setText(serverUrl);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!serverUrl.isEmpty()) input.setText(serverUrl);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ip.topMargin = dp(12);
         box.addView(input, ip);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle(firstRun ? "Kết nối máy chủ" : "Đổi máy chủ");
+        builder.setTitle(serverUrl.isEmpty() ? "Kết nối máy chủ" : "Đổi máy chủ");
         builder.setView(box);
         builder.setPositiveButton("Lưu", null);
-        builder.setNegativeButton(firstRun ? "Thoát" : "Huỷ", (d, w) -> {
-            if (firstRun) finish();
-        });
+        builder.setNegativeButton("Đóng", null);
         final AlertDialog dialog = builder.create();
-        dialog.setCancelable(!firstRun);
-        dialog.setCanceledOnTouchOutside(!firstRun);
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String normalized = normalizeServer(input.getText().toString());
-                if (normalized == null) {
-                    input.setError("Địa chỉ không hợp lệ. Ví dụ: http://192.168.1.10:3000");
-                    return;
-                }
-                serverUrl = normalized;
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SERVER, serverUrl).apply();
-                updateBarSubtitle();
-                hideError();
-                webView.clearHistory();
-                loadServer(serverUrl);
-                dialog.dismiss();
-            });
-            input.requestFocus();
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String normalized = DubService.normalizeServerUrl(input.getText().toString());
+                        if (normalized == null) {
+                            input.setError("Địa chỉ không hợp lệ. Ví dụ: http://192.168.1.10:3000");
+                            return;
+                        }
+                        boolean changed = !normalized.equals(serverUrl);
+                        serverUrl = normalized;
+                        prefs.edit().putString(DubService.KEY_SERVER, serverUrl).apply();
+                        if (changed && DubService.isRunning()) {
+                            try {
+                                startService(new Intent(MainActivity.this, DubService.class)
+                                        .setAction(DubService.ACTION_STOP));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        if (changed) checkServer();
+                        else updateServerViews();
+                        refreshDynamic();
+                        dialog.dismiss();
+                        promptedFor = "";
+                        tryAutoStartPending();
+                    }
+                });
+                input.requestFocus();
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
         });
         dialog.show();
     }
 
-    private void updateBarSubtitle() {
-        if (barSubtitle != null) {
-            barSubtitle.setText(serverUrl.replaceFirst("(?i)^https?://", ""));
-        }
-    }
+    // ------------------------- Giọng đọc / trạng thái -------------------------
 
-    private void loadServer(String url) {
-        pageError = false;
-        webView.loadUrl(url + "/");
-    }
-
-    private class DubChromeClient extends WebChromeClient {
-        @Override
-        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-            if (filePathCallback != null) {
-                filePathCallback.onReceiveValue(null);
-            }
-            filePathCallback = callback;
-            try {
-                Intent intent = params.createIntent();
-                startActivityForResult(intent, REQ_FILE);
-                return true;
-            } catch (Exception e) {
-                filePathCallback = null;
-                callback.onReceiveValue(null);
-                Toast.makeText(MainActivity.this, "Không mở được trình chọn file trên máy này.", Toast.LENGTH_LONG).show();
-                return false;
-            }
-        }
-    }
-
-    private class DubWebViewClient extends WebViewClient {
-        @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-            super.onPageStarted(view, url, favicon);
-            pageError = false;
-            hideError();
-        }
-
-        @Override
-        public void onPageFinished(WebView view, String url) {
-            super.onPageFinished(view, url);
-            if (!pageError) hideError();
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Uri uri = request.getUrl();
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
-            if (scheme.equals("http") || scheme.equals("https")) {
-                String path = uri.getPath() == null ? "" : uri.getPath();
-                boolean isFullAudio = path.endsWith("/audio") && !path.contains("/chunks/");
-                boolean isSrt = path.endsWith("/subtitles.srt");
-                if (isFullAudio || isSrt) {
-                    String ua = view.getSettings().getUserAgentString();
-                    enqueueDownload(uri.toString(), ua, isSrt ? "phu-de-tieng-viet.srt" : "long-tieng.mp3");
-                    return true;
-                }
-                return false;
-            }
-            if (scheme.equals("about") || scheme.equals("data") || scheme.equals("blob") || scheme.equals("javascript")) {
-                return false;
-            }
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (Exception ignored) {
-            }
-            return true;
-        }
-
-        @Override
-        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (!request.isForMainFrame()) return;
-            pageError = true;
-            int code = error.getErrorCode();
-            String message;
-            if (code == ERROR_HOST_LOOKUP) {
-                message = "Không tìm thấy máy chủ. Kiểm tra lại địa chỉ và kết nối mạng nhé.";
-            } else if (code == ERROR_CONNECT) {
-                message = "Không kết nối được tới máy chủ. Hãy chắc chắn server youtube-dub đang chạy và cùng mạng Wi-Fi (hoặc dùng https công khai).";
-            } else if (code == ERROR_TIMEOUT) {
-                message = "Máy chủ phản hồi quá lâu. Bấm Thử lại sau ít giây nhé.";
-            } else if (code == ERROR_FAILED_SSL_HANDSHAKE) {
-                message = "Không bắt tay được SSL với máy chủ. Kiểm tra chứng chỉ https hoặc thử địa chỉ http.";
-            } else {
-                message = "Không tải được trang. Kiểm tra kết nối mạng và địa chỉ máy chủ.";
-            }
-            showError(message + "\n\nChi tiết: " + error.getDescription());
-        }
-
-        @Override
-        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-            if (!request.isForMainFrame()) return;
-            int status = errorResponse.getStatusCode();
-            if (status >= 400) {
-                pageError = true;
-                showError("Máy chủ báo lỗi HTTP " + status + ". Kiểm tra địa chỉ máy chủ hoặc thử lại sau.");
-            }
-        }
-
-        @Override
-        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-            handler.cancel();
-            pageError = true;
-            showError("Không thể xác minh chứng chỉ bảo mật (SSL) của máy chủ. Hãy kiểm tra địa chỉ https hoặc dùng http nếu server chạy trong mạng nội bộ.");
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQ_FILE) {
-            if (filePathCallback != null) {
-                Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-                filePathCallback.onReceiveValue(results);
-                filePathCallback = null;
-            }
+    private void selectVoice(String newVoice) {
+        String v = "male".equals(newVoice) ? "male" : "female";
+        if (v.equals(voice)) {
+            refreshDynamic();
             return;
         }
-        super.onActivityResult(requestCode, resultCode, data);
+        voice = v;
+        prefs.edit().putString(DubService.KEY_VOICE, voice).apply();
+        applyVoiceToService();
+        refreshDynamic();
     }
 
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+    private void selectRate(double newRate) {
+        double r = DubService.normalizeRate(newRate);
+        if (Math.abs(r - rate) < 0.001) {
+            refreshDynamic();
+            return;
+        }
+        rate = r;
+        prefs.edit().putFloat(DubService.KEY_RATE, (float) rate).apply();
+        applyVoiceToService();
+        refreshDynamic();
+    }
+
+    private void applyVoiceToService() {
+        if (!DubService.isRunning()) return;
+        try {
+            Intent intent = new Intent(this, DubService.class).setAction(DubService.ACTION_VOICE);
+            intent.putExtra(DubService.EXTRA_VOICE, voice);
+            intent.putExtra(DubService.EXTRA_RATE, (float) rate);
+            startService(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void styleChoice(TextView button, boolean selected) {
+        if (button == null) return;
+        if (selected) {
+            button.setBackground(rounded(ACCENT, 10));
+            button.setTextColor(Color.WHITE);
         } else {
-            super.onBackPressed();
+            button.setBackground(rounded(0xFF1E293B, 10));
+            button.setTextColor(0xFFCBD5E1);
         }
     }
 
-    @Override
-    protected void onDestroy() {
-        if (filePathCallback != null) {
-            filePathCallback.onReceiveValue(null);
-            filePathCallback = null;
+    private void updateVoiceRateStyles() {
+        styleChoice(btnFemale, "female".equals(voice));
+        styleChoice(btnMale, "male".equals(voice));
+        styleChoice(btnRate10, Math.abs(rate - 1.0) < 0.001);
+        styleChoice(btnRate11, Math.abs(rate - 1.1) < 0.001);
+        styleChoice(btnRate125, Math.abs(rate - 1.25) < 0.001);
+    }
+
+    private void setPermissionState(TextView stateView, TextView button, boolean on, String onLabel) {
+        if (stateView == null) return;
+        stateView.setText(on ? "Đã bật" : "Chưa bật");
+        stateView.setTextColor(on ? 0xFF4ADE80 : 0xFFFBBF24);
+        if (button != null) button.setText(on ? onLabel : "Bật");
+    }
+
+    private void refreshDynamic() {
+        if (destroyed) return;
+        updateServerViews();
+
+        boolean overlay = DubService.hasOverlayAccess(this);
+        boolean listener = DubService.hasNotificationAccess(this);
+        boolean notif = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        setPermissionState(tvOverlayState, btnOverlay, overlay, "Mở cài đặt");
+        setPermissionState(tvListenerState, btnListener, listener, "Mở cài đặt");
+        if (Build.VERSION.SDK_INT >= 33) {
+            setPermissionState(tvNotifState, btnNotif, notif, "Đã bật");
         }
-        if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
-            webView = null;
+        updateVoiceRateStyles();
+
+        if (DubService.isRunning()) {
+            String title = prefs.getString(DubService.KEY_SERVICE_TITLE, "");
+            String status = prefs.getString(DubService.KEY_SERVICE_STATUS, "");
+            btnToggle.setText("Tắt bong bóng");
+            btnToggle.setBackground(rounded(0xFF7F1D1D, 14));
+            btnToggle.setTextColor(0xFFFEE2E2);
+            tvServiceState.setText(title.isEmpty() ? "Bong bóng đang bật" : "Bong bóng đang bật • " + title);
+            tvServiceDetail.setText(status.isEmpty() ? "Đang chờ YouTube…" : status);
+        } else {
+            btnToggle.setText("Bật bong bóng lồng tiếng");
+            btnToggle.setBackground(rounded(ACCENT, 14));
+            btnToggle.setTextColor(Color.WHITE);
+            tvServiceState.setText("Bong bóng đang tắt");
+            tvServiceDetail.setText("Bấm nút trên rồi mở YouTube để bắt đầu.");
         }
-        super.onDestroy();
     }
 }
