@@ -2,6 +2,23 @@
 
 App Android tối ưu hiệu năng / tăng tần số quét bằng **Root (Magisk/KernelSU)** hoặc **Shizuku** (không cần root). Giao diện theo phong cách One UI (Samsung): nền sáng/tối theo hệ thống, card bo tròn, ít màu, accent xanh. Từ 2.0.0 có thêm **Theme iOS 17** cho ColorOS: hình nền gradient (tĩnh + động), theme `.theme` với khóa màn hình kiểu iOS 17, icon squircle, font Inter và màn hình xem trước đầy đủ.
 
+## 2.2.3 — Sửa tận gốc hộp thoại "unofficial source" của Theme Store
+
+Bản 2.2.2 vẫn không sửa được máy đang có **Theme Store CN cài ngoài trong `/data/app`** vì hai lớp bảo vệ của ColorOS: `pm uninstall` bị `OplusForbidUninstallAppManager` chặn (gói nằm trong `uninstall_hide` và có chữ ký Oplus/HeyTap), còn `pm clear` gói hệ thống `com.oplus.themestore` bị `OplusClearDataProtectManager` chặn với uid shell. Vì vậy log cũ báo "đã reset xong" trong khi app lỗi vẫn còn nguyên.
+
+Nguyên nhân thật của hộp thoại: APK v17.24.0 sideload chỉ có `base.apk`, **thiếu các split động cài lúc tải từ store** (`dynamicthemecard_AgentInit`, `dynamicthemedetail_AgentInit`). Lớp `StartupInstallSourceGate` coi gói base-only là "unofficial source"; xóa data hay cài lại đúng base.apk đó không thể bỏ hộp thoại.
+
+2.2.3 sửa bằng cách khôi phục đúng bản Theme Store đầy đủ nằm sẵn trong ROM:
+
+- **Dò bản factory cùng gói** trong `/my_heytap/del-app/KeKeThemeSpace/KeKeThemeSpace.apk` (và các đường dẫn `del-app`/`app` hợp lý khác), đọc metadata APK để xác nhận đúng `packageName`/`versionCode`.
+- **Cài đè bản factory** bằng `pm install -r -d -i com.heytap.market --user 0 <apk>`: đây là cập nhật cùng gói, cùng chữ ký HeyTap nên **không cần gỡ bảo vệ**. Android 13 cấp `INSTALL_ALLOW_DOWNGRADE` cho shell/root nên hạ từ v17.24.0 (1724003) về bản ROM 9.3.5 (90354) hợp lệ.
+- **Xác minh sau khi cài**: kiểm tra lại `dumpsys package`/`pm path`, bắt buộc đúng `versionCode` factory và APK nằm trong `/data/app`; nếu lệnh báo `Success` mà phiên bản chưa đổi thì ghi lỗi, không báo thành công.
+- **Chỉ xóa dữ liệu gói không phải hệ thống bằng Shizuku**; `com.oplus.themestore` là app hệ thống nên bị chặn `pm clear` với uid shell — log ghi rõ **bỏ qua, cần Root**, không giả là đã xóa toàn bộ. Có Root thì xóa mọi user và dọn `/data/user*`, `/data/data`, profile còn sót.
+- **Fallback root**: nếu cài đè thất bại, root gỡ gói cũ rồi cài lại bản factory; nếu vẫn lỗi thì trả kết quả thất bại.
+- **Mở lại Theme Store** bằng launcher `ThemeActivity`, xóa `logcat` trước khi mở và kiểm tra lại dấu hiệu `unofficial source` / `OPPO_COMPONENT_SAFE`. Nếu log vẫn còn lỗi, kết quả là thất bại kèm hướng dẫn khởi động lại, không phải "đã reset xong".
+- Kết quả trả về có `repaired`, `fullyWiped`, `summary`, `clearedPackages`, `skippedPackages`, `warnings`; UI chỉ in summary cuối log. Trường hợp Shizuku không xóa được app hệ thống sẽ hiện cảnh báo rõ thay vì câu thành công chung.
+- Test mới: chọn bản factory đúng gói, kiểm tra downgrade/version/path sau cài, quyết định clear theo quyền, nhận diện `Success`/`Failure`, mở Theme Store, và summary không được bắt đầu bằng `✓` khi còn lỗi.
+
 ## 2.2.2 — Sửa Theme Store sâu như mới xóa sạch máy
 
 Bản 2.2.1 mới chỉ gỡ bản cập nhật của đúng một gói Theme Store và xóa dữ liệu user hiện tại; máy có **Theme Store CN cài ngoài trong `/data/app`** (khác gói với Theme Store gốc trong ROM) thì vẫn còn nguyên app lỗi. 2.2.2 nâng cấp card **Sửa Theme Store**:

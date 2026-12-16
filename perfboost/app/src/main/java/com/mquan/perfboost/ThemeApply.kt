@@ -10,8 +10,9 @@ import java.util.Locale
  * Applies a ColorOS `.theme` the way the Theme Store's own "Áp dụng" button does.
  *
  * The Theme Store exports `ThemeApplyService` with `oppo.permission.OPPO_COMPONENT_SAFE`
- * (signature level). A normal app is rejected, but root and Shizuku's shell uid (2000) both pass
- * that check — so the whole chain is:
+ * (signature level). A normal app and Shizuku's shell uid (2000) are rejected; only root can call
+ * it directly. With Shizuku the patched file is handed to the store UI instead, so the store
+ * applies it as its own request. The full chain is:
  *
  *   patch themeInfo.xml (EditorVersion = ro.oplus.theme.version, fresh UUID, module
  *   declarations rebuilt from the real zip entries, IsGlobalTheme preserved/inferred)

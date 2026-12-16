@@ -84,8 +84,8 @@ object Shell {
         null
     }
 
-    fun exec(cmd: String, root: Boolean): Result {
-        if (root) return runLocal(arrayOf("su", "-c", cmd))
+    fun exec(cmd: String, root: Boolean, timeoutMs: Long = 8000): Result {
+        if (root) return runLocal(arrayOf("su", "-c", cmd), timeoutMs)
 
         if (shizukuAlive()) {
             return try {

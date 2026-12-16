@@ -509,9 +509,10 @@ fun BoostScreen() {
             ) {
                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
                     Text(
-                        "Khôi phục Theme Store về đúng trạng thái mới xóa sạch máy: gỡ bản Theme Store cài ngoài trong /data (nếu ROM có bản gốc), " +
-                            "gỡ bản cập nhật hệ thống để quay về APK trong ROM, rồi xóa toàn bộ dữ liệu và cache của Theme Store ở mọi user. " +
-                            "Cần Root hoặc Shizuku.",
+                        "Bản 2.2.3 sửa tận gốc hộp thoại \"unofficial source\": bản Theme Store cài ngoài v17 chỉ có base.apk, " +
+                            "thiếu split động. PerfBoost cài đè bản factory đầy đủ cùng gói/chữ ký trong ROM, gỡ bản cập nhật hệ thống, " +
+                            "rồi xóa dữ liệu Theme Store. App hệ thống com.oplus.themestore chỉ xóa được khi có Root; " +
+                            "Shizuku sẽ báo rõ phần bỏ qua, không giả thành công.",
                         color = c.sub,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -528,9 +529,9 @@ fun BoostScreen() {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Lưu ý: thao tác sẽ gỡ Theme Store cài ngoài (nếu có bản ROM thay thế), đăng xuất và xóa theme đã tải trong Theme Store. " +
+                        "Lưu ý: thao tác thay APK Theme Store cài ngoài bằng bản factory trong ROM, đăng xuất và xóa theme đã tải. " +
                             "Không xóa ảnh, tin nhắn hay dữ liệu ứng dụng khác; file trong Download/PerfBoost được giữ lại. " +
-                            "Nếu vẫn còn lỗi OPPO_COMPONENT_SAFE, hãy khởi động lại máy một lần.",
+                            "Nếu Shizuku không xóa được dữ liệu app hệ thống, log sẽ ghi rõ là bỏ qua — không báo đã reset xong.",
                         color = c.sub,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
@@ -706,14 +707,14 @@ fun BoostScreen() {
             },
             text = {
                 Text(
-                    "PerfBoost sẽ kiểm tra tất cả gói Theme Store trên máy và làm giống như mới xóa sạch dữ liệu:\n\n" +
-                        "• Nếu có Theme Store cài ngoài trong /data và ROM có bản gốc, app sẽ gỡ hẳn bản cài ngoài để quay về Theme Store trong ROM.\n" +
+                    "PerfBoost sẽ kiểm tra tất cả gói Theme Store trên máy và khôi phục như mới xóa sạch dữ liệu:\n\n" +
+                        "• Nếu Theme Store cài ngoài trong /data thiếu split động (gây hộp thoại \"unofficial source\"), app cài đè bản factory đầy đủ cùng gói/chữ ký trong ROM — không cần gỡ bảo vệ.\n" +
+                        "• Nếu ROM có Theme Store hệ thống khác và không có bản factory cùng gói, app gỡ bản cài ngoài khi có quyền.\n" +
                         "• Nếu Theme Store hệ thống bị cài đè bản cập nhật, app gỡ riêng bản cập nhật để quay về APK gốc.\n" +
-                        "• Xóa toàn bộ dữ liệu và cache của Theme Store ở mọi user Android, xóa thư mục dữ liệu còn sót (khi có root) và reset quyền appops.\n" +
+                        "• Xóa dữ liệu và cache của các Theme Store không phải hệ thống ở mọi user, reset appops. Với app hệ thống (com.oplus.themestore), Shizuku bị ColorOS chặn nên chỉ Root mới xóa được — app sẽ ghi rõ là bỏ qua.\n" +
                         "• Mở lại Theme Store như lần đầu.\n\n" +
                         "Bạn sẽ mất phiên đăng nhập, cài đặt và theme đã tải trong Theme Store. Ảnh, tin nhắn, " +
-                        "dữ liệu game, ứng dụng khác và file trong Download/PerfBoost không bị xóa. Nếu ROM không có Theme Store gốc, " +
-                        "PerfBoost chỉ xóa dữ liệu, không tự gỡ APK duy nhất còn lại.",
+                        "dữ liệu game, ứng dụng khác và file trong Download/PerfBoost không bị xóa.",
                     color = c.sub,
                     fontSize = 14.sp,
                     lineHeight = 20.sp
@@ -723,10 +724,10 @@ fun BoostScreen() {
                 TextButton(
                     onClick = {
                         showThemeStoreReset = false
-                        run { ThemeStoreRepair.reset(asRoot = Shell.rootAvailable()) }
+                        run { ThemeStoreRepair.reset(asRoot = Shell.rootAvailable(), context = ctx).logLines() }
                     }
                 ) {
-                    Text("Xác nhận reset", color = c.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Xác nhận sửa", color = c.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
