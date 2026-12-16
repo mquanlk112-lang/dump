@@ -19,7 +19,7 @@ import android.os.Build
  *   pm uninstall --user <u> <sideloaded>     remove a separate Theme Store APK installed in /data
  *   pm install-existing --user <u> <pkg>     re-enable the factory APK if it disappeared
  *   pm clear --user <u> <pkg>                wipe data + cache for every Android user
- *   rm -rf /data/user*/<pkg> ...             root: remove any leftover CE/DE/external dirs
+ *   rm -rf /data/user/<u>/<pkg> ...          root: remove any leftover CE/DE/external dirs
  *   appops reset / allow storage             reset per-app ops, then allow reading Download
  *   monkey -p <pkg> -c LAUNCHER 1            open it once, then check logcat for the guard dialog
  *
