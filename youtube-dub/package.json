@@ -1,0 +1,15 @@
+{
+  "name": "youtube-dub",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.22.0",
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,magenta \"pnpm -C server dev\" \"pnpm -C client dev\"",
+    "build": "pnpm -C client build && pnpm -C server build",
+    "start": "node server/dist/index.js",
+    "typecheck": "pnpm -C client typecheck && pnpm -C server typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+.git
+node_modules
+**/node_modules
+client/dist
+server/dist
+data
+data-test
+apk/build
+apk/*.apk
+*.apk
+*.log
+.env
+.DS_Store
