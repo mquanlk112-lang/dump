@@ -246,12 +246,20 @@ public final class DubApi {
     }
 
     public Resolved resolve(String title, String artist, double durationSeconds, String source) throws ApiException {
+        return resolve(title, artist, durationSeconds, source, "", "");
+    }
+
+    public Resolved resolve(String title, String artist, double durationSeconds, String source,
+                            String mediaId, String mediaUri) throws ApiException {
         try {
             JSONObject body = new JSONObject();
             body.put("title", title == null ? "" : title);
             body.put("artist", artist == null ? "" : artist);
             body.put("duration", durationSeconds);
             body.put("source", source == null ? "youtube" : source);
+            // Mỗi provider dùng ID/URI này theo cách riêng (TikTok dựng link m.tiktok, YouTube bỏ qua tìm kiếm...).
+            if (mediaId != null && !mediaId.isEmpty()) body.put("mediaId", mediaId);
+            if (mediaUri != null && !mediaUri.isEmpty()) body.put("mediaUri", mediaUri);
             JSONObject obj = request("POST", "/api/jobs/resolve", body, 90000);
             return new Resolved(str(obj, "videoId"), str(obj, "url"), str(obj, "title"),
                     str(obj, "channel"), obj.optDouble("duration", durationSeconds));

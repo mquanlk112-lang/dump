@@ -438,7 +438,7 @@ export async function transcribeMedia(options: TranscribeOptions): Promise<Trans
       if (!options.url) {
         throw new AppError('Không có nguồn audio để nhận dạng.', 400);
       }
-      await options.onProgress?.('Đang tải audio từ YouTube…');
+      await options.onProgress?.('Đang tải audio…');
       sourcePath = await downloadAudio(options.url, dir);
     }
     await options.onProgress?.('Đang chuẩn hoá audio (mono 16kHz)…');

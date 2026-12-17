@@ -23,14 +23,10 @@ import { isAnalysisActive, resumeAnalysisIfNeeded, startAnalysisForInfo, startUp
 import { ensureProcessing } from '../core/processor';
 import { chunkFile, fullAudioFile, videoDir } from '../paths';
 import { buildSrt, detectOriginalLanguage, pickSubtitleTrack } from '../services/subtitles';
-import { getInfo, normalizeVideoUrl } from '../services/ytdlp';
+import { getInfoForUrl, normalizeUrlFor } from '../providers/index';
+import { probeUploadFile } from '../providers/generic';
 import { resolveVideo } from '../services/resolve';
-import {
-  concatMp3,
-  contentDisposition,
-  ffprobeDuration,
-  hasAudioStream,
-} from '../services/audio';
+import { concatMp3, contentDisposition } from '../services/audio';
 
 fs.mkdirSync(config.tmpDir, { recursive: true });
 
@@ -151,16 +147,19 @@ router.post(
   '/',
   wrap(async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-    const url = normalizeVideoUrl(rawUrl);
-    if (!url) {
+    // Chọn provider theo link rồi chuẩn hoá bằng chính API của nền tảng đó
+    // (VD TikTok: www.tiktok.com/video/<id> -> m.tiktok.com/v/<id>.html).
+    const normalized = normalizeUrlFor(rawUrl);
+    if (!normalized) {
       throw new AppError(
         'Link video không hợp lệ. Hãy dán link YouTube, TikTok hoặc trang video được hỗ trợ khác.',
         400,
       );
     }
+    const url = normalized.url;
     const { voice, rate } = readVoiceAndRate(req.body || {});
 
-    const info = await getInfo(url);
+    const { info } = await getInfoForUrl(url);
     const videoId = info.id;
     const original = detectOriginalLanguage(info);
     const track = pickSubtitleTrack(info);
@@ -227,8 +226,12 @@ router.post(
     const duration = req.body?.duration === undefined ? undefined : Number(req.body.duration);
     const rawSource = req.body?.source;
     const source =
-      rawSource === 'tiktok' || rawSource === 'facebook' ? rawSource : 'youtube';
-    const resolved = await resolveVideo({ title, artist, duration, source });
+      rawSource === 'tiktok' || rawSource === 'facebook' || rawSource === 'generic'
+        ? rawSource
+        : 'youtube';
+    const mediaId = typeof req.body?.mediaId === 'string' ? req.body.mediaId : '';
+    const mediaUri = typeof req.body?.mediaUri === 'string' ? req.body.mediaUri : '';
+    const resolved = await resolveVideo({ title, artist, duration, source, mediaId, mediaUri });
     res.json(resolved);
   }),
 );
@@ -269,13 +272,9 @@ router.post(
       const hadMedia = await exists(mediaPath);
       if (!hadMedia) await moveFile(file.path, mediaPath);
 
-      let valid = false;
-      try {
-        valid = await hasAudioStream(mediaPath);
-      } catch {
-        valid = false;
-      }
-      if (!valid) {
+      // Provider upload: kiểm tra file trực tiếp bằng ffprobe, không qua yt-dlp/link.
+      const probe = await probeUploadFile(mediaPath);
+      if (!probe.hasAudio) {
         if (!hadMedia) await fsp.rm(mediaPath, { force: true });
         throw new AppError(
           'File tải lên không có âm thanh hoặc không phải audio/video hợp lệ. Hãy chọn file khác.',
@@ -283,7 +282,7 @@ router.post(
         );
       }
 
-      const duration = await ffprobeDuration(mediaPath);
+      const duration = probe.duration;
       const title =
         (typeof req.body?.title === 'string' && req.body.title.trim().slice(0, 200)) ||
         originalName.replace(/\.[^.]+$/, '').slice(0, 200) ||

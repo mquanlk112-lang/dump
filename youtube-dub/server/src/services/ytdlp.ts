@@ -22,6 +22,8 @@ export interface YtdlpInfo {
   webpage_url?: string;
   extractor?: string;
   extractor_key?: string;
+  channel?: string;
+  uploader?: string;
 }
 
 function baseArgs(): string[] {
@@ -58,11 +60,16 @@ export function normalizeYouTubeUrl(input: string): string | null {
   return normalizeVideoUrl(input);
 }
 
-function sanitizeIdPart(value: string): string {
+export function ytDlpBaseArgs(): string[] {
+  return baseArgs();
+}
+
+export function sanitizeIdPart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '');
 }
 
-export async function getInfo(url: string): Promise<YtdlpInfo> {
+/** Lấy thông tin thô từ yt-dlp, chưa gán ID nội bộ (provider tự gán theo quy ước của mình). */
+export async function fetchInfoRaw(url: string): Promise<YtdlpInfo> {
   let stdout: string;
   try {
     const result = await withRetry(
@@ -95,25 +102,6 @@ export async function getInfo(url: string): Promise<YtdlpInfo> {
   if (info.is_live || info.live_status === 'is_live' || info.live_status === 'is_upcoming') {
     throw new AppError('Video đang phát trực tiếp hoặc sắp phát, chưa hỗ trợ lồng tiếng.', 400);
   }
-  const rawId = (info.id || '').trim();
-  const webpage = info.webpage_url || url;
-  const isYouTube =
-    info.extractor_key === 'Youtube' ||
-    (/^[A-Za-z0-9_-]{11}$/.test(rawId) && /youtube\.(com|be)|youtu\.be/.test(webpage));
-  let internalId: string;
-  if (isYouTube && /^[A-Za-z0-9_-]{1,80}$/.test(rawId)) {
-    internalId = rawId;
-  } else {
-    const extractor = sanitizeIdPart((info.extractor_key || info.extractor || 'ext').toLowerCase()) || 'ext';
-    const rid =
-      sanitizeIdPart(rawId) ||
-      crypto.createHash('sha1').update(url).digest('hex').slice(0, 20);
-    internalId = `${extractor}-${rid}`.slice(0, 80);
-  }
-  if (!internalId) {
-    throw new AppError('Không xác định được video từ link này.', 422);
-  }
-  info.id = internalId;
   const duration = Number(info.duration);
   if (!Number.isFinite(duration) || duration <= 0) {
     throw new AppError('Video không có thời lượng hợp lệ nên chưa thể lồng tiếng.', 422);
@@ -122,6 +110,34 @@ export async function getInfo(url: string): Promise<YtdlpInfo> {
   info.duration = duration;
   info.title = info.title || 'Video';
   info.description = info.description || '';
+  info.webpage_url = info.webpage_url || url;
+  return info;
+}
+
+/** ID nội bộ theo quy ước cũ (giữ nguyên cho cache sẵn có và đường khôi phục phân tích). */
+export function legacyInternalId(info: YtdlpInfo, url: string): string {
+  const rawId = (info.id || '').trim();
+  const webpage = info.webpage_url || url;
+  const isYouTube =
+    info.extractor_key === 'Youtube' ||
+    (/^[A-Za-z0-9_-]{11}$/.test(rawId) && /youtube\.(com|be)|youtu\.be/.test(webpage));
+  if (isYouTube && /^[A-Za-z0-9_-]{1,80}$/.test(rawId)) {
+    return rawId;
+  }
+  const extractor = sanitizeIdPart((info.extractor_key || info.extractor || 'ext').toLowerCase()) || 'ext';
+  const rid =
+    sanitizeIdPart(rawId) ||
+    crypto.createHash('sha1').update(url).digest('hex').slice(0, 20);
+  return `${extractor}-${rid}`.slice(0, 80);
+}
+
+export async function getInfo(url: string): Promise<YtdlpInfo> {
+  const info = await fetchInfoRaw(url);
+  const internalId = legacyInternalId(info, url);
+  if (!internalId) {
+    throw new AppError('Không xác định được video từ link này.', 422);
+  }
+  info.id = internalId;
   return info;
 }
 

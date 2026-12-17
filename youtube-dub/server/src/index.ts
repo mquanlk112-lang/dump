@@ -7,6 +7,8 @@ import { config } from './config';
 import { ensureDir } from './utils/fs';
 import { AppError } from './utils/errors';
 import jobsRouter from './routes/jobs';
+import platformsRouter from './routes/platforms';
+import { PROVIDERS } from './providers/index';
 import { startCacheCleaner } from './core/cache';
 import {
   activeTranslateProvider,
@@ -87,10 +89,12 @@ async function main(): Promise<void> {
       translateConfigured: translateProviderReady(),
       sttConfigured: sttProviderReady(),
       localWhisperConfigured: localWhisperAvailable(),
+      platforms: PROVIDERS.map((provider) => provider.id),
     });
   });
 
   app.use('/api/jobs', jobsRouter);
+  app.use('/api/platforms', platformsRouter);
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Không tìm thấy API.' });
   });

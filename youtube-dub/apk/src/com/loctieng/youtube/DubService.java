@@ -1002,6 +1002,8 @@ public class DubService extends Service implements OverlayBubble.Listener {
         final String sig = activeSignature;
         final double dur = activeDurationSec;
         final String source = resolveSourceForPackage(activePackage);
+        final String mediaId = activeMediaId == null ? "" : activeMediaId;
+        final String mediaUri = activeMediaUri == null ? "" : activeMediaUri;
 
         // Ưu tiên link trực tiếp nếu MediaSession có ID/URI video: khỏi dò tên, không sai video.
         final String direct = directVideoUrlForActive();
@@ -1022,7 +1024,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
             @Override
             public void run() {
                 try {
-                    final DubApi.Resolved resolved = client.resolve(title, artist, dur, source);
+                    final DubApi.Resolved resolved = client.resolve(title, artist, dur, source, mediaId, mediaUri);
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -1049,7 +1051,9 @@ public class DubService extends Service implements OverlayBubble.Listener {
                             if (e.status == 0) maybeFallbackToLocal();
                             // YouTube đôi khi trả kết quả tìm kiếm thiếu/khác lúc; với lỗi 422
                             // (chưa khớp video) tự thử lại vài lần trước khi báo lỗi.
-                            if (e.status == 422 && "youtube".equals(source) && resolveRetryCount < 2) {
+                            if (e.status == 422
+                                    && ("youtube".equals(source) || "tiktok".equals(source))
+                                    && resolveRetryCount < 2) {
                                 resolveRetryCount++;
                                 errorMessage = "";
                                 stage = "resolving";

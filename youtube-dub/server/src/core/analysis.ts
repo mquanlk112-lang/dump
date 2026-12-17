@@ -16,6 +16,7 @@ import {
   pickSubtitleTrack,
 } from '../services/subtitles';
 import { downloadSubtitles, getInfo, type YtdlpInfo } from '../services/ytdlp';
+import { detectPlatform } from '../providers/index';
 import { transcribeMedia } from '../services/stt';
 import { notifySourceReady } from './processor';
 
@@ -117,7 +118,8 @@ async function runInfoAnalysis(info: YtdlpInfo, url: string): Promise<void> {
   });
 
   const original = detectOriginalLanguage(info);
-  const track = pickSubtitleTrack(info);
+  // Chỉ nền tảng có phụ đề dùng được mới đi đường phụ đề; TikTok/Facebook đi thẳng audio.
+  const track = detectPlatform(url).capabilities.subtitles ? pickSubtitleTrack(info) : null;
 
   if (original === 'vi' || track?.language === 'vi') {
     throw new AppError('Video này đã là tiếng Việt nên không cần lồng tiếng.', 422);
