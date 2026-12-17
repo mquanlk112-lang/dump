@@ -390,7 +390,7 @@ public class MainActivity extends Activity {
                         + "2. Mở YouTube và phát video bất kỳ. Bong bóng tự nhận video, phát hiện ngôn ngữ, dịch và đọc tiếng Việt khớp với video.\n"
                         + "3. Chạm bong bóng để xem tiến độ, đổi giọng nam/nữ hoặc dừng; kéo để di chuyển.\n"
                         + "4. Nếu không tự nhận ra video: trong YouTube bấm Chia sẻ → chọn “Lồng tiếng YouTube”, hoặc bấm “Dán link” ở đây.\n"
-                        + "5. Muốn tải MP3/SRT hoặc tải file lên: bấm “Mở web” (cần server có API key).",
+                        + "5. Muốn tải MP3/SRT hoặc tải file lên: bấm “Mở web”. Không cần API key: server tự dùng Google Translate miễn phí và Whisper cục bộ khi thiếu key.",
                 12f, MUTED, false);
         help.setLineSpacing(dp(3), 1f);
         helpCard.addView(help, matchParams(8));
@@ -700,16 +700,20 @@ public class MainActivity extends Activity {
                     DubApi.Health health = new DubApi(target).health();
                     ok = health.ok;
                     if (ok) {
-                        boolean missingGemini = !health.geminiConfigured;
-                        boolean missingGroq = !health.groqConfigured;
-                        if (missingGemini && missingGroq) {
-                            state = "Đã kết nối • thiếu GEMINI_API_KEY và GROQ_API_KEY";
-                        } else if (missingGemini) {
-                            state = "Đã kết nối • thiếu GEMINI_API_KEY (cần để dịch)";
-                        } else if (missingGroq) {
-                            state = "Đã kết nối • thiếu GROQ_API_KEY (chỉ cần khi video không có phụ đề)";
+                        boolean translateOk = health.translateConfigured;
+                        boolean sttOk = health.sttConfigured;
+                        if (translateOk && sttOk) {
+                            String translateName = "google-free".equals(health.translateProvider)
+                                    ? "Google Translate miễn phí" : "Gemini";
+                            String sttName = "local-whisper".equals(health.sttProvider)
+                                    ? "Whisper cục bộ" : "Groq";
+                            state = "Đã kết nối • sẵn sàng (" + translateName + " + " + sttName + ")";
+                        } else if (!translateOk && !sttOk) {
+                            state = "Đã kết nối • chưa cấu hình dịch và nhận dạng audio";
+                        } else if (!translateOk) {
+                            state = "Đã kết nối • chưa cấu hình dịch";
                         } else {
-                            state = "Đã kết nối • đã có đủ API key";
+                            state = "Đã kết nối • chưa có Whisper cục bộ/GROQ_API_KEY (chỉ cần khi video không có phụ đề)";
                         }
                     } else {
                         state = "Máy chủ báo lỗi.";

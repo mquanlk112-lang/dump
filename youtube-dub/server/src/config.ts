@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
@@ -22,9 +23,15 @@ function resolveFromRoot(value: string): string {
   return path.isAbsolute(value) ? value : path.resolve(rootDir, value);
 }
 
+const cpuCount =
+  typeof os.availableParallelism === 'function'
+    ? os.availableParallelism()
+    : os.cpus().length || 4;
 const dataDir = resolveFromRoot(process.env.DATA_DIR || 'data');
 const cacheDir = resolveFromRoot(process.env.CACHE_DIR || path.join(dataDir, 'cache'));
 const cookiesRaw = (process.env.COOKIES_PATH || '').trim();
+const whisperBinRaw = (process.env.WHISPER_CLI_PATH || '').trim();
+const whisperModelRaw = (process.env.WHISPER_MODEL_PATH || '').trim();
 
 export const config = {
   rootDir,
@@ -38,6 +45,25 @@ export const config = {
   groqModel: (process.env.GROQ_WHISPER_MODEL || 'whisper-large-v3-turbo').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+
+  // auto: có key thì dùng dịch vụ trả phí (Gemini/Groq), không có key thì dùng phương án miễn phí.
+  translateProvider: (process.env.TRANSLATE_PROVIDER || 'auto').trim().toLowerCase(),
+  sttProvider: (process.env.STT_PROVIDER || 'auto').trim().toLowerCase(),
+  localWhisperBin: whisperBinRaw
+    ? resolveFromRoot(whisperBinRaw)
+    : path.join(dataDir, 'whisper', 'whisper-cli'),
+  localWhisperModel: whisperModelRaw
+    ? resolveFromRoot(whisperModelRaw)
+    : path.join(dataDir, 'whisper', 'ggml-tiny-q5_1.bin'),
+  localWhisperThreads: Math.max(
+    1,
+    Math.min(
+      16,
+      Math.floor(numberEnv('WHISPER_THREADS', Math.min(6, Math.max(2, cpuCount - 2)))),
+    ),
+  ),
+  localWhisperConcurrency: Math.max(1, Math.floor(numberEnv('WHISPER_CONCURRENCY', 1))),
+  localWhisperTimeoutMs: Math.max(60, numberEnv('WHISPER_TIMEOUT_SECONDS', 1800)) * 1000,
 
   requestConcurrency: Math.max(1, Math.floor(numberEnv('REQUEST_CONCURRENCY', 3))),
   retryMax: Math.max(0, Math.floor(numberEnv('RETRY_MAX', 5))),

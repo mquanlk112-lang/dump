@@ -103,12 +103,13 @@ function Intro() {
       <ol className="intro-steps">
         <li>
           <strong>Dán link YouTube hoặc tải file lên.</strong> Video có phụ đề sẽ ưu tiên dùng
-          phụ đề gốc; không có phụ đề thì tải audio và nhận dạng bằng Groq Whisper. Video tiếng
-          Việt sẽ được báo và bỏ qua.
+          phụ đề gốc; không có phụ đề thì tải audio và nhận dạng bằng Groq Whisper hoặc Whisper
+          cục bộ (miễn phí, không cần API key). Video tiếng Việt sẽ được báo và bỏ qua.
         </li>
         <li>
-          <strong>AI dịch từng đoạn sang tiếng Việt.</strong> Bản dịch được viết gọn để vừa thời
-          lượng từng đoạn và giữ ngữ cảnh giữa các đoạn.
+          <strong>AI dịch từng đoạn sang tiếng Việt.</strong> Dùng Gemini nếu có API key, hoặc
+          Google Translate miễn phí khi không có key; bản dịch được viết gọn để vừa thời lượng
+          từng đoạn.
         </li>
         <li>
           <strong>Nghe lồng tiếng và tải về.</strong> Video dài được chia khối ~5 phút: khối đầu
@@ -349,8 +350,8 @@ export default function App() {
 
       <footer className="app-footer">
         <div className="container">
-          API key chỉ nằm ở server. Bản lồng tiếng dùng giọng Edge-TTS, dịch bằng Gemini và nhận
-          dạng lời nói bằng Groq Whisper.
+          API key (nếu có) chỉ nằm ở server. Không có key vẫn chạy được: dịch bằng Google
+          Translate miễn phí và nhận dạng lời nói bằng Whisper cục bộ. Giọng đọc dùng Edge-TTS.
         </div>
       </footer>
     </div>

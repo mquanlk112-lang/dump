@@ -1,8 +1,11 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config';
-import { AppError, ExternalError, truncate } from '../utils/errors';
+import { AppError, ExternalError, errorMessage, truncate } from '../utils/errors';
+import { run } from '../utils/exec';
 import { ensureDir, fileSize, listFiles, readJson, writeJsonAtomic } from '../utils/fs';
-import { withRetry } from '../utils/retry';
+import { createLimiter, withRetry } from '../utils/retry';
 import { baseLanguage, cleanText, isNonSpeech } from '../utils/text';
 import { downloadAudio } from './ytdlp';
 import { ffprobeDuration, normalizeAudio, splitAudio } from './audio';
@@ -32,6 +35,68 @@ interface SttChunkResult {
   language?: string;
   segments: Array<{ start: number; end: number; text: string }>;
 }
+
+interface LocalWhisperItem {
+  offsets?: { from?: number; to?: number };
+  text?: string;
+}
+
+interface LocalWhisperJson {
+  result?: { language?: string };
+  transcription?: LocalWhisperItem[];
+  text?: string;
+}
+
+export type SttProvider = 'groq' | 'local-whisper';
+
+/** Chọn nhà cung cấp nhận dạng audio: auto = có GROQ_API_KEY thì Groq, không có thì Whisper cục bộ. */
+export function activeSttProvider(): SttProvider {
+  const raw = (config.sttProvider || 'auto').toLowerCase();
+  if (raw === 'groq') return 'groq';
+  if (['local', 'local-whisper', 'whisper', 'whisper-cpp', 'free'].includes(raw)) {
+    return 'local-whisper';
+  }
+  return config.groqApiKey ? 'groq' : 'local-whisper';
+}
+
+function canExecute(file: string): boolean {
+  try {
+    fsSync.accessSync(file, fsSync.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function canRead(file: string): boolean {
+  try {
+    fsSync.accessSync(file, fsSync.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function localWhisperAvailable(): boolean {
+  return canExecute(config.localWhisperBin) && canRead(config.localWhisperModel);
+}
+
+export function sttProviderReady(): boolean {
+  return activeSttProvider() === 'groq' ? Boolean(config.groqApiKey) : localWhisperAvailable();
+}
+
+function assertLocalWhisperReady(): void {
+  if (localWhisperAvailable()) return;
+  const missing: string[] = [];
+  if (!canExecute(config.localWhisperBin)) missing.push(`chương trình ${config.localWhisperBin}`);
+  if (!canRead(config.localWhisperModel)) missing.push(`model ${config.localWhisperModel}`);
+  throw new AppError(
+    `Chưa có Whisper cục bộ (thiếu ${missing.join(' và ')}). Hãy chạy "bash server/scripts/setup-local-whisper.sh" hoặc đặt WHISPER_CLI_PATH / WHISPER_MODEL_PATH trong .env, hoặc điền GROQ_API_KEY để dùng Groq.`,
+    500,
+  );
+}
+
+const localWhisperLimiter = createLimiter(config.localWhisperConcurrency);
 
 export interface TranscribeOptions {
   videoId: string;
@@ -169,11 +234,110 @@ async function requestGroq(
   }
 }
 
-async function transcribeChunk(
+function whisperLanguage(language: string): string {
+  const code = mapLanguage(language);
+  if (!code) return 'auto';
+  if (code === 'fil') return 'tl';
+  return /^[a-z]{2}$/.test(code) ? code : 'auto';
+}
+
+async function transcribeChunkLocal(
   file: string,
   language: string,
   chunkDuration: number,
 ): Promise<SttChunkResult> {
+  assertLocalWhisperReady();
+
+  const dir = path.dirname(file);
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const prefix = path.join(dir, `.whisper-${stamp}`);
+  const jsonPath = `${prefix}.json`;
+  const args = [
+    '-m',
+    config.localWhisperModel,
+    '-f',
+    file,
+    '-l',
+    whisperLanguage(language),
+    '-t',
+    String(config.localWhisperThreads),
+    '-np',
+    '-oj',
+    '-of',
+    prefix,
+  ];
+
+  let raw = '';
+  try {
+    await localWhisperLimiter(() =>
+      run(config.localWhisperBin, args, {
+        timeoutMs: config.localWhisperTimeoutMs,
+        maxBuffer: 8 * 1024 * 1024,
+      }),
+    );
+    raw = await fs.readFile(jsonPath, 'utf8');
+  } catch (error) {
+    throw new ExternalError(
+      `Whisper cục bộ nhận dạng thất bại: ${truncate(errorMessage(error), 500)}`,
+      { retryable: false },
+    );
+  } finally {
+    await Promise.all([fs.rm(jsonPath, { force: true }), fs.rm(prefix, { force: true })]).catch(
+      () => undefined,
+    );
+  }
+
+  let data: LocalWhisperJson;
+  try {
+    data = JSON.parse(raw) as LocalWhisperJson;
+  } catch {
+    throw new ExternalError('Whisper cục bộ trả về dữ liệu không hợp lệ.', { retryable: false });
+  }
+
+  const detected = mapLanguage(data.result?.language) || mapLanguage(language);
+  if (detected === 'vi') {
+    throw new AppError('Video này đã là tiếng Việt nên không cần lồng tiếng.', 422);
+  }
+
+  const segments: SttChunkResult['segments'] = [];
+  const rawSegments = Array.isArray(data.transcription) ? data.transcription : [];
+
+  for (const item of rawSegments) {
+    const text = cleanText(item?.text || '');
+    if (!text || isNonSpeech(text)) continue;
+    let start = Number(item?.offsets?.from) / 1000;
+    let end = Number(item?.offsets?.to) / 1000;
+    if (!Number.isFinite(start) || start < 0) start = 0;
+    if (!Number.isFinite(end) || end <= start) end = Math.min(chunkDuration, start + 2);
+    start = Math.min(start, chunkDuration);
+    end = Math.min(Math.max(end, start + 0.4), chunkDuration);
+    if (end <= start) continue;
+    segments.push({ start, end, text });
+  }
+
+  if (!segments.length) {
+    const text = cleanText(data.text || '');
+    if (text && !isNonSpeech(text)) {
+      segments.push({ start: 0, end: chunkDuration, text });
+    }
+  }
+
+  segments.sort((a, b) => a.start - b.start);
+  return { language: detected, segments };
+}
+
+async function transcribeChunkGroq(
+  file: string,
+  language: string,
+  chunkDuration: number,
+): Promise<SttChunkResult> {
+  if (!config.groqApiKey) {
+    throw new AppError(
+      'Đang đặt STT_PROVIDER=groq nhưng chưa có GROQ_API_KEY trong .env. Hãy xoá/đổi thành auto để dùng Whisper cục bộ miễn phí.',
+      500,
+    );
+  }
+
   let includeTimestamps = true;
   let response: GroqResponse;
 
@@ -236,10 +400,26 @@ async function transcribeChunk(
   return { language: detected, segments };
 }
 
-export async function transcribeMedia(options: TranscribeOptions): Promise<TranscribeResult> {
-  if (!config.groqApiKey) {
-    throw new AppError('Chưa cấu hình GROQ_API_KEY trong .env nên không thể nhận dạng audio.', 500);
+async function transcribeChunk(
+  file: string,
+  language: string,
+  chunkDuration: number,
+): Promise<SttChunkResult> {
+  if (activeSttProvider() === 'local-whisper') {
+    return transcribeChunkLocal(file, language, chunkDuration);
   }
+  return transcribeChunkGroq(file, language, chunkDuration);
+}
+
+export async function transcribeMedia(options: TranscribeOptions): Promise<TranscribeResult> {
+  const provider = activeSttProvider();
+  if (provider === 'groq' && !config.groqApiKey) {
+    throw new AppError(
+      'Đang đặt STT_PROVIDER=groq nhưng chưa có GROQ_API_KEY trong .env. Hãy xoá/đổi thành auto để dùng Whisper cục bộ miễn phí.',
+      500,
+    );
+  }
+  if (provider === 'local-whisper') assertLocalWhisperReady();
 
   const dir = path.join(config.cacheDir, options.videoId, 'stt');
   await ensureDir(dir);
@@ -306,7 +486,9 @@ export async function transcribeMedia(options: TranscribeOptions): Promise<Trans
     }
 
     await options.onProgress?.(
-      `Đang nhận dạng audio: khối ${index + 1}/${chunkFiles.length}…`,
+      `Đang nhận dạng audio bằng ${
+        provider === 'local-whisper' ? 'Whisper cục bộ' : 'Groq Whisper'
+      }: khối ${index + 1}/${chunkFiles.length}…`,
     );
     const result = await transcribeChunk(
       chunkFiles[index],

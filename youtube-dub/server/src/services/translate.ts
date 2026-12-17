@@ -25,6 +25,21 @@ interface TranslationItem {
   text: string;
 }
 
+export type TranslateProvider = 'gemini' | 'google-free';
+
+/** Chọn nhà cung cấp dịch: auto = có GEMINI_API_KEY thì Gemini, không có thì Google Translate miễn phí. */
+export function activeTranslateProvider(): TranslateProvider {
+  const raw = (config.translateProvider || 'auto').toLowerCase();
+  if (raw === 'gemini') return 'gemini';
+  if (raw === 'google' || raw === 'google-free' || raw === 'free') return 'google-free';
+  return config.geminiApiKey ? 'gemini' : 'google-free';
+}
+
+export function translateProviderReady(): boolean {
+  const provider = activeTranslateProvider();
+  return provider === 'google-free' || Boolean(config.geminiApiKey);
+}
+
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -236,6 +251,131 @@ function buildPrompt(
   ].join('\n');
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&amp;/g, '&');
+}
+
+function extractGoogleText(item: unknown): string {
+  if (typeof item === 'string') return item;
+  if (Array.isArray(item)) {
+    for (const part of item) {
+      if (typeof part === 'string') return part;
+      if (Array.isArray(part) && typeof part[0] === 'string') return part[0];
+    }
+    return '';
+  }
+  if (item && typeof item === 'object') {
+    const value = (item as { translatedText?: unknown }).translatedText;
+    if (typeof value === 'string') return value;
+  }
+  return '';
+}
+
+async function callGoogleTranslate(texts: string[]): Promise<string[]> {
+  const url = 'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=vi';
+  const body = new URLSearchParams();
+  for (const text of texts) body.append('q', text);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw new ExternalError('Không kết nối được Google Translate miễn phí. Kiểm tra mạng rồi thử lại.', {
+      retryable: true,
+    });
+  }
+
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    const retryAfter = Number(response.headers.get('retry-after'));
+    const options = {
+      status: response.status,
+      retryable: response.status === 429 || response.status >= 500,
+      retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+    };
+    throw new ExternalError(
+      `Google Translate lỗi ${response.status}: ${truncate(raw, 300) || 'không rõ'}`,
+      options,
+    );
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new ExternalError('Google Translate trả về dữ liệu không hợp lệ.', {
+      retryable: true,
+    });
+  }
+
+  if (!Array.isArray(data)) {
+    throw new ExternalError('Google Translate trả về dữ liệu không đúng định dạng.', {
+      retryable: true,
+    });
+  }
+
+  // Với 1 câu, API có thể trả [[bản dịch, ngôn ngữ]]; với nhiều câu trả [bản dịch, ngôn ngữ] cho từng câu.
+  const rows: unknown[] =
+    data.length === 1 && Array.isArray(data[0]) && texts.length > 1
+      ? (data[0] as unknown[])
+      : data;
+  if (rows.length !== texts.length) {
+    throw new ExternalError('Google Translate trả thiếu bản dịch.', { retryable: true });
+  }
+
+  return rows.map((item) => decodeHtmlEntities(extractGoogleText(item)));
+}
+
+async function translateGoogleBatch(batch: Segment[]): Promise<Map<number, string>> {
+  const output = new Map<number, string>();
+  const groups: Segment[][] = [];
+  let current: Segment[] = [];
+  let chars = 0;
+
+  for (const segment of batch) {
+    const length = segment.text.length;
+    // Endpoint miễn phí của Google giới hạn kích thước body khá thấp: gửi nhóm nhỏ để ổn định.
+    if (current.length && (current.length >= 8 || chars + length > 2400)) {
+      groups.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(segment);
+    chars += length;
+  }
+  if (current.length) groups.push(current);
+
+  for (const group of groups) {
+    const texts = group.map((segment) => segment.text);
+    const translated = await withRetry(
+      () => apiLimiter(() => callGoogleTranslate(texts)),
+      { label: 'Google Translate' },
+    );
+    group.forEach((segment, index) => {
+      const value = cleanText(translated[index] || '');
+      if (value) output.set(segment.id, value);
+    });
+  }
+  return output;
+}
+
 export async function translateSegments(
   source: SourceData,
   targets: Segment[],
@@ -243,8 +383,13 @@ export async function translateSegments(
 ): Promise<void> {
   const pending = targets.filter((segment) => !(segment.translation || '').trim());
   if (!pending.length) return;
-  if (!config.geminiApiKey) {
-    throw new AppError('Chưa cấu hình GEMINI_API_KEY trong .env nên không thể dịch.', 500);
+
+  const provider = activeTranslateProvider();
+  if (provider === 'gemini' && !config.geminiApiKey) {
+    throw new AppError(
+      'Đang đặt TRANSLATE_PROVIDER=gemini nhưng chưa có GEMINI_API_KEY trong .env. Hãy xoá/đổi thành auto để dùng Google Translate miễn phí.',
+      500,
+    );
   }
 
   const batchSize = 40;
@@ -255,17 +400,21 @@ export async function translateSegments(
 
     for (let round = 0; round < 2 && batch.length; round += 1) {
       const firstId = batch[0].id;
-      const previous = source.segments
-        .filter(
-          (segment) =>
-            segment.id < firstId &&
-            (segment.translation || '').trim().length > 0 &&
-            segment.id >= firstId - 12,
-        )
-        .slice(-3);
-
-      const prompt = buildPrompt(source, batch, previous);
-      const items = await translateBatch(prompt);
+      let items: Map<number, string>;
+      if (provider === 'gemini') {
+        const previous = source.segments
+          .filter(
+            (segment) =>
+              segment.id < firstId &&
+              (segment.translation || '').trim().length > 0 &&
+              segment.id >= firstId - 12,
+          )
+          .slice(-3);
+        const prompt = buildPrompt(source, batch, previous);
+        items = await translateBatch(prompt);
+      } else {
+        items = await translateGoogleBatch(batch);
+      }
       const missing: Segment[] = [];
 
       for (const segment of batch) {
@@ -285,17 +434,21 @@ export async function translateSegments(
 
       batch = missing;
       if (batch.length && round === 0) {
-        console.warn(`[gemini] thiếu ${batch.length} id, thử dịch lại riêng các đoạn thiếu`);
+        console.warn(
+          `[${provider === 'gemini' ? 'gemini' : 'google'}] thiếu ${batch.length} id, thử dịch lại riêng các đoạn thiếu`,
+        );
       }
     }
 
     if (batch.length) {
       throw new AppError(
-        `Gemini không trả đủ bản dịch cho ${batch.length} đoạn. Hãy thử lại khối này.`,
+        provider === 'gemini'
+          ? `Gemini không trả đủ bản dịch cho ${batch.length} đoạn. Hãy thử lại khối này.`
+          : `Google Translate không trả đủ bản dịch cho ${batch.length} đoạn. Hãy thử lại khối này.`,
         502,
       );
     }
   }
 
-  console.log(`[dich] đã dịch ${translated} đoạn`);
+  console.log(`[dich] đã dịch ${translated} đoạn (${provider})`);
 }

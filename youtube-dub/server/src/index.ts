@@ -8,17 +8,51 @@ import { ensureDir } from './utils/fs';
 import { AppError } from './utils/errors';
 import jobsRouter from './routes/jobs';
 import { startCacheCleaner } from './core/cache';
+import {
+  activeTranslateProvider,
+  translateProviderReady,
+} from './services/translate';
+import {
+  activeSttProvider,
+  localWhisperAvailable,
+  sttProviderReady,
+} from './services/stt';
 
 async function main(): Promise<void> {
   await ensureDir(config.dataDir);
   await ensureDir(config.cacheDir);
   await ensureDir(config.tmpDir);
 
-  if (!config.groqApiKey) {
-    console.warn('[env] Thiếu GROQ_API_KEY — chức năng nhận dạng audio sẽ báo lỗi.');
+  const translateProvider = activeTranslateProvider();
+  if (translateProvider === 'gemini') {
+    if (!config.geminiApiKey) {
+      console.warn(
+        '[env] Đang đặt TRANSLATE_PROVIDER=gemini nhưng thiếu GEMINI_API_KEY — chức năng dịch sẽ báo lỗi.',
+      );
+    } else {
+      console.log('[env] Dịch: Gemini (có API key).');
+    }
+  } else {
+    console.log('[env] Dịch: Google Translate miễn phí (không cần API key).');
   }
-  if (!config.geminiApiKey) {
-    console.warn('[env] Thiếu GEMINI_API_KEY — chức năng dịch sẽ báo lỗi.');
+
+  const sttProvider = activeSttProvider();
+  if (sttProvider === 'groq') {
+    if (!config.groqApiKey) {
+      console.warn(
+        '[env] Đang đặt STT_PROVIDER=groq nhưng thiếu GROQ_API_KEY — chức năng nhận dạng audio sẽ báo lỗi.',
+      );
+    } else {
+      console.log('[env] Nhận dạng audio: Groq Whisper (có API key).');
+    }
+  } else if (localWhisperAvailable()) {
+    console.log(
+      `[env] Nhận dạng audio: Whisper cục bộ (${config.localWhisperModel}, ${config.localWhisperThreads} luồng).`,
+    );
+  } else {
+    console.warn(
+      `[env] Chưa có Whisper cục bộ (${config.localWhisperBin} / ${config.localWhisperModel}) — video không có phụ đề sẽ báo lỗi. Chạy "bash server/scripts/setup-local-whisper.sh" hoặc điền GROQ_API_KEY.`,
+    );
   }
 
   const app = express();
@@ -32,6 +66,11 @@ async function main(): Promise<void> {
       ok: true,
       groqConfigured: Boolean(config.groqApiKey),
       geminiConfigured: Boolean(config.geminiApiKey),
+      translateProvider: activeTranslateProvider(),
+      sttProvider: activeSttProvider(),
+      translateConfigured: translateProviderReady(),
+      sttConfigured: sttProviderReady(),
+      localWhisperConfigured: localWhisperAvailable(),
     });
   });
 

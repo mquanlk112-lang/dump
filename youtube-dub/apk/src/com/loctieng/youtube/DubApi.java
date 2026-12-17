@@ -31,11 +31,20 @@ public final class DubApi {
         public final boolean ok;
         public final boolean groqConfigured;
         public final boolean geminiConfigured;
+        public final String translateProvider;
+        public final String sttProvider;
+        public final boolean translateConfigured;
+        public final boolean sttConfigured;
 
-        Health(boolean ok, boolean groq, boolean gemini) {
+        Health(boolean ok, boolean groq, boolean gemini, String translateProvider, String sttProvider,
+               boolean translateConfigured, boolean sttConfigured) {
             this.ok = ok;
             this.groqConfigured = groq;
             this.geminiConfigured = gemini;
+            this.translateProvider = translateProvider;
+            this.sttProvider = sttProvider;
+            this.translateConfigured = translateConfigured;
+            this.sttConfigured = sttConfigured;
         }
     }
 
@@ -224,8 +233,16 @@ public final class DubApi {
 
     public Health health() throws ApiException {
         JSONObject obj = request("GET", "/api/health", null, 15000);
-        return new Health(obj.optBoolean("ok", false), obj.optBoolean("groqConfigured", false),
-                obj.optBoolean("geminiConfigured", false));
+        boolean groq = obj.optBoolean("groqConfigured", false);
+        boolean gemini = obj.optBoolean("geminiConfigured", false);
+        return new Health(
+                obj.optBoolean("ok", false),
+                groq,
+                gemini,
+                str(obj, "translateProvider"),
+                str(obj, "sttProvider"),
+                obj.optBoolean("translateConfigured", gemini),
+                obj.optBoolean("sttConfigured", groq));
     }
 
     public Resolved resolve(String title, String artist, double durationSeconds) throws ApiException {

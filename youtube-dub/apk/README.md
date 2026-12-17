@@ -1,13 +1,13 @@
 # APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tạm tắt tiếng gốc khi đang đọc.
+`youtube-dub.apk` (bản 2.1.0) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tạm tắt tiếng gốc khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
 
 APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ hỏi địa chỉ server và có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**.
 
 ## Cài đặt & cấp quyền
 
 1. Chép `youtube-dub.apk` sang điện thoại (hoặc tải từ repo), mở file và cho phép **Cài đặt ứng dụng không rõ nguồn gốc** khi được hỏi. Bản mới dùng cùng debug keystore nên cài đè trực tiếp lên bản cũ được.
-2. Chạy server `youtube-dub` (local hoặc deploy — xem `../README.md`), nhớ điền `GEMINI_API_KEY` (bắt buộc để dịch) và `GROQ_API_KEY` (bắt buộc với video không có phụ đề) trong `.env`.
+2. Chạy server `youtube-dub` (local hoặc deploy — xem `../README.md`). **Không bắt buộc API key**: server tự dùng Google Translate miễn phí khi thiếu `GEMINI_API_KEY` và Whisper cục bộ khi thiếu `GROQ_API_KEY` (chạy `bash server/scripts/setup-local-whisper.sh` nếu máy chưa có Whisper cục bộ; trên điện thoại này server đã cài sẵn). Có key thì server tự dùng Groq/Gemini. Không cần root hay Shizuku.
 3. Mở app **Lồng tiếng YouTube**, nhập địa chỉ server:
    - Server chạy ngay trên điện thoại (Termux): `http://127.0.0.1:3000`.
    - Server chạy trên PC cùng mạng Wi-Fi: `http://192.168.x.x:3000` (nhớ mở firewall cổng 3000).
@@ -37,7 +37,7 @@ APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ h
 
 ## Giới hạn đã biết
 
-- **Cần API key trên server**: chưa có `GEMINI_API_KEY` / `GROQ_API_KEY` thì server báo lỗi tiếng Việt và bong bóng hiện `!` kèm hướng dẫn; không thể dịch/đọc nếu thiếu key.
+- **Không cần API key**: thiếu key server tự dịch bằng Google Translate miễn phí và nhận dạng audio bằng Whisper cục bộ. Chất lượng dịch miễn phí không giữ ngữ cảnh tốt bằng Gemini; Whisper cục bộ chạy CPU nên video dài không có phụ đề sẽ chậm hơn Groq (kết quả được cache theo khối). Nếu server thiếu file Whisper cục bộ và video không có phụ đề, bong bóng hiện `!` kèm hướng dẫn chạy script setup; trạng thái kết nối trong app hiển thị rõ đang dùng chế độ miễn phí hay API key.
 - Đồng bộ dựa trên vị trí MediaSession do YouTube cung cấp; tùy phiên bản YouTube/HyperOS, vị trí có thể cập nhật không đều, khi đó audio tự seek bù (sai lệch thực tế có thể lớn hơn mức lý tưởng 120ms).
 - Việc tắt tiếng gốc bằng cách hạ `STREAM_MUSIC` về 0 sẽ tạm ảnh hưởng mọi âm thanh media khác trên máy trong lúc đọc; âm lượng được trả lại khi pause/ẩn bong bóng/tắt dịch vụ. Trên một số bản ROM (HyperOS/MIUI) hệ thống có thể chặn đổi âm lượng luồng này — khi đó sẽ nghe cả tiếng gốc lẫn tiếng Việt.
 - Một số video không cho tải/phụ đề sẽ báo lỗi; có thể dùng web app (nút **Mở web**) để tải file lên hoặc tải MP3/SRT.
