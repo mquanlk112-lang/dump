@@ -90,7 +90,10 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences(DubService.PREFS, MODE_PRIVATE);
         serverUrl = DubService.normalizeServerUrl(prefs.getString(DubService.KEY_SERVER, ""));
-        if (serverUrl == null) serverUrl = "";
+        if (serverUrl == null || serverUrl.isEmpty()) {
+            serverUrl = DubService.DEFAULT_SERVER_URL;
+            prefs.edit().putString(DubService.KEY_SERVER, serverUrl).apply();
+        }
         voice = "male".equals(prefs.getString(DubService.KEY_VOICE, "female")) ? "male" : "female";
         rate = DubService.normalizeRate(prefs.getFloat(DubService.KEY_RATE, 1.0f));
 
@@ -677,6 +680,33 @@ public class MainActivity extends Activity {
 
     // ------------------------- Máy chủ -------------------------
 
+    private static String describeHealth(DubApi.Health health) {
+        boolean translateOk = health.translateConfigured;
+        boolean sttOk = health.sttConfigured;
+        if (translateOk && sttOk) {
+            String translateName = "google-free".equals(health.translateProvider)
+                    ? "Google Translate miễn phí" : "Gemini";
+            String sttName = "local-whisper".equals(health.sttProvider)
+                    ? "Whisper cục bộ" : "Groq";
+            return "Đã kết nối • sẵn sàng (" + translateName + " + " + sttName + ")";
+        }
+        if (!translateOk && !sttOk) {
+            return "Đã kết nối • chưa cấu hình dịch và nhận dạng audio";
+        }
+        if (!translateOk) {
+            return "Đã kết nối • chưa cấu hình dịch";
+        }
+        return "Đã kết nối • chưa có Whisper cục bộ/GROQ_API_KEY (chỉ cần khi video không có phụ đề)";
+    }
+
+    private void notifyServerChanged() {
+        try {
+            startService(new Intent(this, DubService.class)
+                    .setAction(DubService.ACTION_SERVER_CHANGED));
+        } catch (Exception ignored) {
+        }
+    }
+
     private void checkServer() {
         if (serverUrl.isEmpty()) {
             serverCheckState = "Chưa cấu hình";
@@ -696,34 +726,30 @@ public class MainActivity extends Activity {
             public void run() {
                 String state;
                 boolean ok = false;
+                String fallback = "";
                 try {
                     DubApi.Health health = new DubApi(target).health();
                     ok = health.ok;
-                    if (ok) {
-                        boolean translateOk = health.translateConfigured;
-                        boolean sttOk = health.sttConfigured;
-                        if (translateOk && sttOk) {
-                            String translateName = "google-free".equals(health.translateProvider)
-                                    ? "Google Translate miễn phí" : "Gemini";
-                            String sttName = "local-whisper".equals(health.sttProvider)
-                                    ? "Whisper cục bộ" : "Groq";
-                            state = "Đã kết nối • sẵn sàng (" + translateName + " + " + sttName + ")";
-                        } else if (!translateOk && !sttOk) {
-                            state = "Đã kết nối • chưa cấu hình dịch và nhận dạng audio";
-                        } else if (!translateOk) {
-                            state = "Đã kết nối • chưa cấu hình dịch";
-                        } else {
-                            state = "Đã kết nối • chưa có Whisper cục bộ/GROQ_API_KEY (chỉ cần khi video không có phụ đề)";
-                        }
-                    } else {
-                        state = "Máy chủ báo lỗi.";
-                    }
+                    state = ok ? describeHealth(health) : "Máy chủ báo lỗi.";
                 } catch (Exception e) {
-                    ok = false;
                     state = e.getMessage() != null ? e.getMessage() : "Không kết nối được máy chủ.";
+                }
+                // Link tunnel công khai (localhost.run...) hay xoay vòng/hết hạn; nếu server
+                // đang chạy ngay trên điện thoại thì tự chuyển về 127.0.0.1:3000.
+                if (!ok && !DubService.DEFAULT_SERVER_URL.equals(target)) {
+                    try {
+                        DubApi.Health local = new DubApi(DubService.DEFAULT_SERVER_URL).health();
+                        if (local.ok) {
+                            ok = true;
+                            fallback = DubService.DEFAULT_SERVER_URL;
+                            state = describeHealth(local) + " • tự chuyển sang server trên máy";
+                        }
+                    } catch (Exception ignored) {
+                    }
                 }
                 final String finalState = state;
                 final boolean finalOk = ok;
+                final String finalFallback = fallback;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -731,7 +757,13 @@ public class MainActivity extends Activity {
                         checkingServer = false;
                         serverCheckOk = finalOk;
                         serverCheckState = finalState;
+                        if (!finalFallback.isEmpty() && !finalFallback.equals(serverUrl)) {
+                            serverUrl = finalFallback;
+                            prefs.edit().putString(DubService.KEY_SERVER, serverUrl).apply();
+                            if (DubService.isRunning()) notifyServerChanged();
+                        }
                         updateServerViews();
+                        refreshDynamic();
                     }
                 });
             }
@@ -757,7 +789,7 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(8), dp(22), dp(4));
-        TextView hint = tv("Nhập địa chỉ server youtube-dub.\nVí dụ: http://192.168.1.10:3000, link https công khai của server, hoặc http://127.0.0.1:3000 nếu server chạy ngay trên điện thoại (Termux).",
+        TextView hint = tv("Nhập địa chỉ server youtube-dub.\nNếu server chạy ngay trên điện thoại (Termux), dùng http://127.0.0.1:3000 cho ổn định — link tunnel công khai miễn phí thường xoay vòng/hết hạn.",
                 13f, MUTED, false);
         hint.setLineSpacing(dp(3), 1f);
         box.addView(hint);
@@ -795,11 +827,7 @@ public class MainActivity extends Activity {
                         serverUrl = normalized;
                         prefs.edit().putString(DubService.KEY_SERVER, serverUrl).apply();
                         if (changed && DubService.isRunning()) {
-                            try {
-                                startService(new Intent(MainActivity.this, DubService.class)
-                                        .setAction(DubService.ACTION_STOP));
-                            } catch (Exception ignored) {
-                            }
+                            notifyServerChanged();
                         }
                         if (changed) checkServer();
                         else updateServerViews();

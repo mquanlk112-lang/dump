@@ -36,13 +36,15 @@ import java.util.concurrent.Executors;
  * Dịch vụ nền của bong bóng lồng tiếng:
  *  - Theo dõi MediaSession của YouTube để biết video đang phát, thời lượng, vị trí và trạng thái play/pause.
  *  - Tự nhận diện video trên máy chủ, tạo job dịch + đọc giọng AI, tải audio từng đoạn.
- *  - Giao cho DubAudioEngine phát audio tiếng Việt khớp timeline, tắt tiếng gốc khi đang đọc.
+ *  - Giao cho DubAudioEngine phát audio tiếng Việt khớp timeline, xin audio focus để duck tiếng gốc khi đang đọc.
  *  - Cập nhật bong bóng nổi và bảng điều khiển (đổi giọng, thử lại, dừng).
  */
 public class DubService extends Service implements OverlayBubble.Listener {
     public static final String ACTION_START = "com.loctieng.youtube.action.START";
     public static final String ACTION_STOP = "com.loctieng.youtube.action.STOP";
     public static final String ACTION_VOICE = "com.loctieng.youtube.action.VOICE";
+    public static final String ACTION_SERVER_CHANGED = "com.loctieng.youtube.action.SERVER_CHANGED";
+    public static final String DEFAULT_SERVER_URL = "http://127.0.0.1:3000";
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_VOICE = "voice";
     public static final String EXTRA_RATE = "rate";
@@ -101,6 +103,19 @@ public class DubService extends Service implements OverlayBubble.Listener {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public static boolean isEphemeralTunnel(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(java.util.Locale.US);
+        return u.contains(".lhr.life")
+                || u.contains("localhost.run")
+                || u.contains(".trycloudflare.com")
+                || u.contains(".ngrok-free.app")
+                || u.contains(".ngrok.io")
+                || u.contains(".loca.lt")
+                || u.contains(".serveo.net")
+                || u.contains(".tunnel.pyjam.as");
     }
 
     public static double normalizeRate(double value) {
@@ -178,6 +193,8 @@ public class DubService extends Service implements OverlayBubble.Listener {
     private long lastRetryAt = 0;
     private String lastRetryKey = "";
     private int voiceChangeSequence = 0;
+    private boolean localFallbackInFlight = false;
+    private long lastLocalProbeAt = 0;
 
     // UI
     private String lastUiKey = "";
@@ -201,7 +218,10 @@ public class DubService extends Service implements OverlayBubble.Listener {
         prefs.edit().putBoolean(KEY_SERVICE_RUNNING, true).apply();
 
         serverUrl = normalizeServerUrl(prefs.getString(KEY_SERVER, ""));
-        if (serverUrl == null) serverUrl = "";
+        if (serverUrl == null || serverUrl.isEmpty()) {
+            serverUrl = DEFAULT_SERVER_URL;
+            prefs.edit().putString(KEY_SERVER, serverUrl).apply();
+        }
         voice = "male".equals(prefs.getString(KEY_VOICE, "female")) ? "male" : "female";
         rate = normalizeRate(prefs.getFloat(KEY_RATE, 1.0f));
         api = serverUrl.isEmpty() ? null : new DubApi(serverUrl);
@@ -220,6 +240,9 @@ public class DubService extends Service implements OverlayBubble.Listener {
         startForegroundCompat();
         mainHandler.post(monitorRunnable);
         mainHandler.post(housekeepingRunnable);
+        if (isEphemeralTunnel(serverUrl)) {
+            maybeFallbackToLocal();
+        }
     }
 
     @Override
@@ -239,6 +262,16 @@ public class DubService extends Service implements OverlayBubble.Listener {
                 @Override
                 public void run() {
                     if (v != null) changeVoice(v, r);
+                }
+            });
+            return START_STICKY;
+        }
+
+        if (intent != null && ACTION_SERVER_CHANGED.equals(action)) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!destroyed) applyServerConfigFromPrefs();
                 }
             });
             return START_STICKY;
@@ -697,6 +730,77 @@ public class DubService extends Service implements OverlayBubble.Listener {
 
     // ------------------------- Tạo / theo dõi tác vụ lồng tiếng -------------------------
 
+    /** Đọc lại địa chỉ máy chủ vừa đổi trong app và làm lại tác vụ hiện tại nếu có. */
+    private void applyServerConfigFromPrefs() {
+        String loaded = normalizeServerUrl(prefs.getString(KEY_SERVER, ""));
+        if (loaded == null || loaded.isEmpty()) loaded = DEFAULT_SERVER_URL;
+        serverUrl = loaded;
+        api = serverUrl.isEmpty() ? null : new DubApi(serverUrl);
+        recoverAfterServerChange();
+    }
+
+    /**
+     * Nếu máy chủ đang cấu hình không kết nối được (thường do link tunnel localhost.run hết hạn)
+     * nhưng server youtube-dub chạy ngay trên điện thoại vẫn sống ở 127.0.0.1:3000 thì tự chuyển
+     * sang địa chỉ cục bộ và làm lại tác vụ hiện tại.
+     */
+    private void maybeFallbackToLocal() {
+        if (destroyed) return;
+        if (serverUrl == null || serverUrl.isEmpty() || DEFAULT_SERVER_URL.equals(serverUrl)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (localFallbackInFlight || now - lastLocalProbeAt < 2500) return;
+        localFallbackInFlight = true;
+        lastLocalProbeAt = now;
+        final String targetAtStart = serverUrl;
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try {
+                    DubApi.Health h = new DubApi(DEFAULT_SERVER_URL).health();
+                    ok = h != null && h.ok;
+                } catch (Exception ignored) {
+                }
+                final boolean found = ok;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        localFallbackInFlight = false;
+                        if (destroyed || !found) return;
+                        if (!targetAtStart.equals(serverUrl)) return;
+                        serverUrl = DEFAULT_SERVER_URL;
+                        api = new DubApi(serverUrl);
+                        prefs.edit().putString(KEY_SERVER, serverUrl).apply();
+                        recoverAfterServerChange();
+                    }
+                });
+            }
+        });
+    }
+
+    private void recoverAfterServerChange() {
+        errorMessage = "";
+        if (currentJob != null && currentJob.url != null && !currentJob.url.isEmpty()) {
+            final String url = currentJob.url;
+            final String title = currentJob.title;
+            resetForNewVideo();
+            stage = "creating";
+            resolvingTitle = title == null ? "" : title;
+            refreshUi();
+            startCreateJob(url, epoch);
+        } else if (forcedFlow && !forcedUrl.isEmpty()) {
+            resetForNewVideo();
+            stage = "creating";
+            resolvingTitle = forcedTitle.isEmpty() ? "Video YouTube" : forcedTitle;
+            refreshUi();
+            startCreateJob(forcedUrl, epoch);
+        } else if (!activeBase.isEmpty()) {
+            beginResolveCurrent();
+        } else {
+            refreshUi();
+        }
+    }
+
     private void resetForNewVideo() {
         epoch++;
         mainHandler.removeCallbacks(pollRunnable);
@@ -760,6 +864,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                         @Override
                         public void run() {
                             if (destroyed || myEpoch != epoch) return;
+                            if (e.status == 0) maybeFallbackToLocal();
                             failWith(e.getMessage());
                         }
                     });
@@ -793,6 +898,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                         @Override
                         public void run() {
                             if (destroyed || myEpoch != epoch) return;
+                            if (e.status == 0) maybeFallbackToLocal();
                             failWith(e.getMessage());
                         }
                     });
@@ -961,6 +1067,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                                     return;
                                 }
                                 pollFailCount++;
+                                if (fstatus == 0) maybeFallbackToLocal();
                                 if (pollFailCount >= 3) {
                                     errorMessage = "Mất kết nối máy chủ, đang thử lại…";
                                     stage = "";
@@ -1218,14 +1325,18 @@ public class DubService extends Service implements OverlayBubble.Listener {
             downloads.execute(new Runnable() {
                 @Override
                 public void run() {
+                    boolean failed = false;
                     try {
                         client.downloadChunk(jobId, chunkIndex, file);
                     } catch (DubApi.ApiException ignored) {
+                        failed = true;
                     }
+                    final boolean downloadFailed = failed;
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
                             downloading.remove(key);
+                            if (downloadFailed) maybeFallbackToLocal();
                             refreshUi();
                         }
                     });

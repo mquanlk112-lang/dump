@@ -1,8 +1,8 @@
 # APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` (bản 2.1.0) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tạm tắt tiếng gốc khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
+`youtube-dub.apk` (bản 2.1.1) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
 
-APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ hỏi địa chỉ server và có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**.
+APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0.1:3000`; có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**. Nếu đang lưu link tunnel công khai (localhost.run, trycloudflare, ngrok…) đã hết hạn nhưng server cục bộ vẫn sống, app tự chuyển về `127.0.0.1:3000` và làm lại tác vụ hiện tại.
 
 ## Cài đặt & cấp quyền
 
@@ -20,7 +20,7 @@ APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ h
 6. Mở YouTube và phát bất kỳ video nào. Bong bóng `VI` sẽ xuất hiện:
    - Màu xanh dương `…`: đang nhận diện video / phân tích / dịch.
    - Màu vàng `%`: đang dịch & đọc giọng AI từng đoạn.
-   - Màu xanh lá `VI`: đang phát tiếng Việt khớp video (tiếng gốc tạm tắt khi đang đọc).
+   - Màu xanh lá `VI`: đang phát tiếng Việt khớp video (tiếng gốc tự duck nhỏ lại khi đang đọc).
    - Màu đỏ `!`: có lỗi (tự mở bảng điều khiển để xem chi tiết).
    - Chạm bong bóng để mở bảng: xem tiến độ, **đổi giọng nam/nữ**, **Thử lại**, **Dừng bong bóng**. Kéo bong bóng để di chuyển; vị trí được ghi nhớ.
 
@@ -31,7 +31,7 @@ APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ h
 - Nếu không tự nhận diện được (video riêng tư, tên trùng, YouTube không gửi metadata…):
   - Trong YouTube bấm **Chia sẻ → Lồng tiếng YouTube** (nhận link qua `ACTION_SEND`), hoặc
   - Mở app bấm **Dán link** và dán link video.
-- **Phát & đồng bộ**: `DubAudioEngine` phát file MP3 từng khối đã tải về bằng `MediaPlayer` qua luồng âm lượng **Accessibility** (`USAGE_ASSISTANCE_ACCESSIBILITY`). Khi có tiếng Việt cho đoạn đang xem, app tạm đặt `STREAM_MUSIC` về 0 để át tiếng gốc; khi YouTube pause/chưa có đoạn tiếng Việt thì trả lại âm lượng cũ. Vòng lặp 40ms ước lượng vị trí video từ `PlaybackState` (`position + elapsed × speed`), tự sửa lệch > 120ms và bám tốc độ phát của YouTube.
+- **Phát & đồng bộ**: `DubAudioEngine` phát file MP3 từng khối đã tải về bằng `MediaPlayer` trên luồng media (`USAGE_MEDIA`, `CONTENT_TYPE_SPEECH`). Khi đang đọc, app xin audio focus `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` để YouTube tự hạ âm lượng gốc (duck) mà không sửa trực tiếp âm lượng hệ thống; khi YouTube pause/hết đoạn thì nhả focus. Vòng lặp 40ms ước lượng vị trí video từ `PlaybackState` (`position + elapsed × speed`), tự sửa lệch > 120ms và bám tốc độ phát của YouTube.
 - **Tải trước**: audio khối hiện tại + 2 khối kế tiếp được tải về `cacheDir/dub/<jobId>/chunk_N.mp3`; khối đang xem được ưu tiên qua `/priority`; khối lỗi được thử lại tự động.
 - Nếu app YouTube đóng hoặc không còn phiên phát, bong bóng tự ẩn sau ~3.5 giây (trừ khi đang lồng tiếng theo link dán/chia sẻ).
 
@@ -39,10 +39,10 @@ APK **không chứa sẵn địa chỉ server** — lần đầu mở app sẽ h
 
 - **Không cần API key**: thiếu key server tự dịch bằng Google Translate miễn phí và nhận dạng audio bằng Whisper cục bộ. Chất lượng dịch miễn phí không giữ ngữ cảnh tốt bằng Gemini; Whisper cục bộ chạy CPU nên video dài không có phụ đề sẽ chậm hơn Groq (kết quả được cache theo khối). Nếu server thiếu file Whisper cục bộ và video không có phụ đề, bong bóng hiện `!` kèm hướng dẫn chạy script setup; trạng thái kết nối trong app hiển thị rõ đang dùng chế độ miễn phí hay API key.
 - Đồng bộ dựa trên vị trí MediaSession do YouTube cung cấp; tùy phiên bản YouTube/HyperOS, vị trí có thể cập nhật không đều, khi đó audio tự seek bù (sai lệch thực tế có thể lớn hơn mức lý tưởng 120ms).
-- Việc tắt tiếng gốc bằng cách hạ `STREAM_MUSIC` về 0 sẽ tạm ảnh hưởng mọi âm thanh media khác trên máy trong lúc đọc; âm lượng được trả lại khi pause/ẩn bong bóng/tắt dịch vụ. Trên một số bản ROM (HyperOS/MIUI) hệ thống có thể chặn đổi âm lượng luồng này — khi đó sẽ nghe cả tiếng gốc lẫn tiếng Việt.
+- Khi đọc tiếng Việt, YouTube được hệ thống tự hạ âm lượng gốc (duck) chứ không tắt hẳn, nên vẫn có thể nghe nhỏ tiếng gốc lẫn giọng đọc. Cách cũ hạ `STREAM_MUSIC` về 0 bị câm luôn giọng đọc trên máy không bật accessibility volume riêng (do `STREAM_ACCESSIBILITY` bị alias về `STREAM_MUSIC` và app thường không có quyền đổi âm lượng accessibility), nên bản 2.1.1 đã bỏ cách đó.
 - Một số video không cho tải/phụ đề sẽ báo lỗi; có thể dùng web app (nút **Mở web**) để tải file lên hoặc tải MP3/SRT.
 - Bản APK dùng **debug keystore** (`build/debug.keystore`, không commit) — phù hợp dùng cá nhân. Muốn phát hành rộng rãi hãy tự ký bằng keystore riêng.
-- Bản này đã build và kiểm tra chữ ký (`apksigner verify`), nhưng **chưa có thiết bị/emulator để kiểm thử UI thực tế** trong môi trường build; các phần cần kiểm chứng trên máy thật: quyền Truy cập thông báo trên HyperOS, tắt tiếng STREAM_MUSIC, độ ổn định metadata MediaSession của YouTube.
+- Bản này đã build và kiểm tra chữ ký (`apksigner verify`), nhưng **chưa có thiết bị/emulator để kiểm thử UI thực tế** trong môi trường build; các phần cần kiểm chứng trên máy thật: quyền Truy cập thông báo trên HyperOS, mức duck âm lượng gốc khi xin audio focus, độ ổn định metadata MediaSession của YouTube.
 - Không có tính năng tải video YouTube về máy. Web app vẫn dùng được song song qua trình duyệt hoặc nút **Mở web**.
 
 ## Build lại từ mã nguồn
@@ -77,7 +77,7 @@ apk/
     MainActivity.java          # màn hình cài đặt: server, quyền, giọng, nhận link chia sẻ
     DubService.java            # foreground service: MediaSession, resolve/job, poll, tải khối, UI state
     DubNotificationListener.java # NotificationListenerService để lấy quyền đọc MediaSession
-    DubAudioEngine.java        # MediaPlayer + đồng bộ timeline + tắt tiếng gốc
+    DubAudioEngine.java        # MediaPlayer + đồng bộ timeline + audio focus duck
     OverlayBubble.java         # cửa sổ nổi: bong bóng + bảng điều khiển
     DubApi.java                # HTTP client gọi server youtube-dub
   youtube-dub.apk              # APK đã build (ký debug)

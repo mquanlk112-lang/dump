@@ -2,6 +2,7 @@ package com.loctieng.youtube;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
@@ -18,9 +19,12 @@ import java.util.concurrent.TimeUnit;
 /**
  * Phát audio lồng tiếng đã tải về và đồng bộ với vị trí video YouTube (lấy từ MediaSession).
  *
- * - Audio lồng tiếng phát bằng USAGE_ASSISTANCE_ACCESSIBILITY (luồng âm lượng Accessibility).
- * - Khi đang có tiếng Việt cho đoạn hiện tại: tạm tắt luồng STREAM_MUSIC (YouTube) để giọng AI
- *   thay thế tiếng gốc; khi YouTube dừng/đang chờ đoạn mới thì trả lại âm lượng cũ.
+ * - Giọng Việt phát trên luồng media bình thường (USAGE_MEDIA + CONTENT_TYPE_SPEECH).
+ * - Khi đang đọc, xin audio focus AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK để YouTube tự hạ âm lượng
+ *   gốc (duck) chứ không sửa trực tiếp âm lượng hệ thống. Trên máy không bật accessibility volume
+ *   riêng, STREAM_ACCESSIBILITY bị alias về STREAM_MUSIC; cách mute STREAM_MUSIC cũ vì vậy làm
+ *   câm luôn cả giọng đọc.
+ * - Nhả audio focus khi YouTube dừng hoặc hết đoạn để âm gốc trở lại bình thường.
  * - Mỗi 40ms ước lượng vị trí video, tính độ lệch so với audio và seek lại nếu lệch > 120ms.
  */
 final class DubAudioEngine {
@@ -48,9 +52,11 @@ final class DubAudioEngine {
 
     private final Context context;
     private final AudioManager audioManager;
+    private final AudioAttributes dubAttributes;
+    private final AudioManager.OnAudioFocusChangeListener focusListener;
+    private final Object audioFocusRequest;
     private final HandlerThread thread;
     private final Handler handler;
-    private final Object audioLock = new Object();
 
     private volatile DubApi.Job job;
     private volatile Playback playback;
@@ -68,11 +74,9 @@ final class DubAudioEngine {
     private String failedJobId = "";
     private int failedIndex = -1;
     private long lastSpeedTryAt = 0;
-
-    // Bảo vệ bởi audioLock
-    private boolean originalMuted = false;
-    private int savedMusicVol = 0;
-    private int savedAccVol = 0;
+    private boolean hasAudioFocus = false;
+    private long lastFocusTryAt = 0;
+    private long focusBlockedUntil = 0;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -91,9 +95,37 @@ final class DubAudioEngine {
     DubAudioEngine(Context context) {
         this.context = context.getApplicationContext();
         this.audioManager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
+        this.dubAttributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build();
         this.thread = new HandlerThread("dub-audio-sync");
         this.thread.start();
         this.handler = new Handler(thread.getLooper());
+        this.focusListener = new AudioManager.OnAudioFocusChangeListener() {
+            @Override
+            public void onAudioFocusChange(final int focusChange) {
+                if (destroyed) return;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                            hasAudioFocus = false;
+                            focusBlockedUntil = SystemClock.elapsedRealtime() + 2000;
+                            pausePlayer();
+                        }
+                    }
+                });
+            }
+        };
+        Object request = null;
+        if (Build.VERSION.SDK_INT >= 26) {
+            request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(dubAttributes)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build();
+        }
+        this.audioFocusRequest = request;
     }
 
     void start() {
@@ -150,7 +182,7 @@ final class DubAudioEngine {
             public void run() {
                 try {
                     releasePlayer();
-                    applyOriginalMuted(false);
+                    releaseFocus();
                 } finally {
                     latch.countDown();
                 }
@@ -160,12 +192,6 @@ final class DubAudioEngine {
             latch.await(900, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
-        }
-        // Chắc chắn trả lại âm lượng dù sync thread bận
-        synchronized (audioLock) {
-            if (originalMuted) {
-                restoreVolumesLocked();
-            }
         }
         thread.quitSafely();
     }
@@ -196,7 +222,7 @@ final class DubAudioEngine {
         final Playback p = playback;
         if (j == null || j.chunks == null || j.chunks.isEmpty() || "error".equals(j.status) || p == null) {
             pausePlayer();
-            applyOriginalMuted(false);
+            releaseFocus();
             currentChunkIndex = 0;
             return IDLE_TICK_MS;
         }
@@ -214,7 +240,7 @@ final class DubAudioEngine {
 
         if (!ytPlaying) {
             pausePlayer();
-            applyOriginalMuted(false);
+            releaseFocus();
             // Vẫn tua audio đang nạp tới vị trí đang xem (khi người dùng pause/ tua)
             double target = pos - chunk.start;
             if ("done".equals(chunk.status) && player != null
@@ -232,28 +258,28 @@ final class DubAudioEngine {
 
         if (!"done".equals(chunk.status)) {
             pausePlayer();
-            applyOriginalMuted(false);
+            releaseFocus();
             return TICK_MS;
         }
 
         final File file = chunkFile(j.id, chunk.index);
         if (!file.exists() || file.length() <= 0) {
             pausePlayer();
-            applyOriginalMuted(false);
+            releaseFocus();
             return TICK_MS;
         }
 
         if (!j.id.equals(loadedJobId) || idx != loadedIndex || player == null) {
             if (j.id.equals(failedJobId) && idx == failedIndex && now - lastLoadAttemptAt < 1500) {
                 pausePlayer();
-                applyOriginalMuted(false);
+                releaseFocus();
                 return TICK_MS;
             }
             lastLoadAttemptAt = now;
             failedJobId = j.id;
             failedIndex = idx;
             if (!loadPlayer(file, j.id, idx)) {
-                applyOriginalMuted(false);
+                releaseFocus();
                 return TICK_MS;
             }
             pendingSeek = true;
@@ -268,9 +294,10 @@ final class DubAudioEngine {
         if (pdurMs > 0) {
             double audioDur = pdurMs / 1000.0;
             if (target > audioDur + 0.15) {
-                // Audio lồng tiếng của đoạn này ngắn hơn khoảng trống còn lại: giữ im lặng, không bật lại tiếng gốc.
+                // Audio lồng tiếng của đoạn này ngắn hơn khoảng trống còn lại: nhả focus để
+                // YouTube phát bình thường tới khi sang đoạn kế tiếp.
                 pausePlayer();
-                applyOriginalMuted(true);
+                releaseFocus();
                 return TICK_MS;
             }
             if (target > audioDur - 0.03) target = Math.max(0, audioDur - 0.03);
@@ -309,15 +336,55 @@ final class DubAudioEngine {
         if (!isPlayerPlaying()) {
             boolean within = pdurMs <= 0 || target < pdurMs / 1000.0 - 0.06;
             if (within) {
+                // Xin focus trước khi đọc để YouTube hạ âm lượng gốc (duck), giọng Việt nổi rõ.
+                ensureAudioFocus();
                 try {
                     player.start();
                 } catch (Throwable ignored) {
                 }
             }
+        } else {
+            ensureAudioFocus();
         }
-        // Đang trong đoạn đã có tiếng Việt và YouTube đang phát: tắt tiếng gốc
-        applyOriginalMuted(true);
         return TICK_MS;
+    }
+
+    private void ensureAudioFocus() {
+        if (audioManager == null || hasAudioFocus) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now < focusBlockedUntil || now - lastFocusTryAt < 1500) return;
+        lastFocusTryAt = now;
+        try {
+            int result;
+            if (Build.VERSION.SDK_INT >= 26 && audioFocusRequest instanceof AudioFocusRequest) {
+                result = audioManager.requestAudioFocus((AudioFocusRequest) audioFocusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                    || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+                hasAudioFocus = true;
+            } else {
+                focusBlockedUntil = now + 1500;
+            }
+        } catch (Throwable ignored) {
+            focusBlockedUntil = now + 1500;
+        }
+    }
+
+    private void releaseFocus() {
+        if (!hasAudioFocus) return;
+        hasAudioFocus = false;
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && audioFocusRequest instanceof AudioFocusRequest) {
+                audioManager.abandonAudioFocusRequest((AudioFocusRequest) audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean loadPlayer(File file, String jobId, int index) {
@@ -325,17 +392,14 @@ final class DubAudioEngine {
         MediaPlayer mp = null;
         try {
             mp = new MediaPlayer();
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build());
+            mp.setAudioAttributes(dubAttributes);
             mp.setDataSource(file.getAbsolutePath());
             mp.prepare();
             final MediaPlayer created = mp;
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer mediaPlayer) {
-                    // Vòng lặp sẽ tự phát hiện và giữ im lặng/seek khi cần
+                    // Vòng lặp sẽ tự phát hiện và xử lý khi cần
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -344,7 +408,7 @@ final class DubAudioEngine {
                     if (player == created) {
                         releasePlayer();
                     }
-                    applyOriginalMuted(false);
+                    releaseFocus();
                     return true;
                 }
             });
@@ -418,69 +482,5 @@ final class DubAudioEngine {
         loadedIndex = -1;
         pendingSeek = false;
         playerSpeed = 1.0f;
-    }
-
-    private void applyOriginalMuted(boolean mute) {
-        if (audioManager == null) return;
-        synchronized (audioLock) {
-            if (mute == originalMuted) return;
-            if (mute) {
-                try {
-                    savedMusicVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                    savedAccVol = audioManager.getStreamVolume(AudioManager.STREAM_ACCESSIBILITY);
-                    int musicMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                    int accMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_ACCESSIBILITY);
-                    int accTarget;
-                    if (savedMusicVol <= 0) {
-                        accTarget = savedAccVol > 0 ? savedAccVol : Math.max(1, accMax * 3 / 4);
-                    } else {
-                        accTarget = musicMax > 0 ? Math.round(savedMusicVol * accMax / (float) musicMax) : savedAccVol;
-                    }
-                    if (accMax > 0) {
-                        if (accTarget <= 0) accTarget = 1;
-                        if (accTarget > accMax) accTarget = accMax;
-                        try {
-                            audioManager.setStreamVolume(AudioManager.STREAM_ACCESSIBILITY, accTarget, 0);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    boolean muted = false;
-                    try {
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
-                        muted = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
-                    } catch (Throwable ignored) {
-                    }
-                    if (!muted) {
-                        try {
-                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
-                            muted = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    originalMuted = true;
-                } catch (Throwable ignored) {
-                    originalMuted = false;
-                }
-            } else {
-                restoreVolumesLocked();
-            }
-        }
-    }
-
-    private void restoreVolumesLocked() {
-        if (audioManager != null) {
-            try {
-                audioManager.setStreamVolume(AudioManager.STREAM_ACCESSIBILITY, savedAccVol, 0);
-            } catch (Throwable ignored) {
-            }
-            try {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVol, 0);
-                if (savedMusicVol > 0 && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
-                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        originalMuted = false;
     }
 }

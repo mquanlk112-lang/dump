@@ -11,7 +11,7 @@ Web app lồng tiếng video YouTube (kể cả video dài hơn 1 giờ) sang ti
 - **Tải về** MP3 lồng tiếng đầy đủ và phụ đề SRT khi mọi khối đã xong.
 - **Phương án dự phòng**: tải file audio/video lên khi link YouTube bị chặn/riêng tư.
 - **Cache** theo video + giọng/tốc độ, có thể khôi phục sau khi khởi động lại và tự xoá sau `CACHE_TTL_DAYS` ngày. Không dùng database.
-- **App Android bong bóng nổi** (`apk/`): khi xem YouTube trên điện thoại, bong bóng tự nhận video đang phát qua MediaSession, gọi server dịch và đọc tiếng Việt khớp timeline, tạm tắt tiếng gốc khi đang đọc. Không phải WebView wrapper.
+- **App Android bong bóng nổi** (`apk/`): khi xem YouTube trên điện thoại, bong bóng tự nhận video đang phát qua MediaSession, gọi server dịch và đọc tiếng Việt khớp timeline, tự hạ âm lượng gốc (duck) khi đang đọc. Không phải WebView wrapper.
 
 ## Công nghệ
 
