@@ -1,6 +1,6 @@
 import { config } from '../config';
 import type { Segment, SourceData } from '../types';
-import { AppError, ExternalError, truncate } from '../utils/errors';
+import { AppError, ExternalError, errorMessage, truncate } from '../utils/errors';
 import { withRetry } from '../utils/retry';
 import { cleanText, languageLabel, truncateText } from '../utils/text';
 import { apiLimiter } from './limiter';
@@ -363,15 +363,34 @@ async function translateGoogleBatch(batch: Segment[]): Promise<Map<number, strin
   if (current.length) groups.push(current);
 
   for (const group of groups) {
-    const texts = group.map((segment) => segment.text);
-    const translated = await withRetry(
-      () => apiLimiter(() => callGoogleTranslate(texts)),
-      { label: 'Google Translate' },
-    );
-    group.forEach((segment, index) => {
-      const value = cleanText(translated[index] || '');
-      if (value) output.set(segment.id, value);
-    });
+    const texts = group.map((segment) => segment.text.replace(/>>\s*/g, ' ').trim());
+    try {
+      const translated = await withRetry(
+        () => apiLimiter(() => callGoogleTranslate(texts)),
+        { max: Math.min(config.retryMax, 3), label: 'Google Translate' },
+      );
+      group.forEach((segment, index) => {
+        const value = cleanText(translated[index] || '');
+        if (value) output.set(segment.id, value);
+      });
+    } catch (groupError) {
+      // Nếu cả nhóm bị ngắt kết nối (câu quá dài/ký tự lạ), thử lại từng câu riêng.
+      console.warn(
+        `[google] dịch nhóm ${group.length} câu lỗi, thử từng câu: ${truncate(
+          errorMessage(groupError),
+          180,
+        )}`,
+      );
+      for (const segment of group) {
+        const sourceText = segment.text.replace(/>>\s*/g, ' ').trim();
+        const translated = await withRetry(
+          () => apiLimiter(() => callGoogleTranslate([sourceText])),
+          { max: Math.min(config.retryMax, 3), label: `Google Translate đoạn ${segment.id}` },
+        );
+        const value = cleanText(translated[0] || '');
+        if (value) output.set(segment.id, value);
+      }
+    }
   }
   return output;
 }

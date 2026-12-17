@@ -79,6 +79,8 @@ export const config = {
   ffmpegPath: (process.env.FFMPEG_PATH || 'ffmpeg').trim(),
   ffprobePath: (process.env.FFPROBE_PATH || 'ffprobe').trim(),
   edgeTtsPath: (process.env.EDGE_TTS_PATH || 'edge-tts').trim(),
+  edgeTtsTimeoutMs: Math.max(8, numberEnv('EDGE_TTS_TIMEOUT_SECONDS', 12)) * 1000,
+  ttsFallbackEnabled: boolEnv('TTS_FALLBACK_ENABLED', true),
   maxUploadMb: Math.max(1, numberEnv('MAX_UPLOAD_MB', 2048)),
   trustProxy: boolEnv('TRUST_PROXY', false),
 } as const;

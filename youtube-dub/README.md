@@ -87,6 +87,8 @@ pnpm typecheck
 | `FFMPEG_PATH` | `ffmpeg` | Đường dẫn `ffmpeg` |
 | `FFPROBE_PATH` | `ffprobe` | Đường dẫn `ffprobe` |
 | `EDGE_TTS_PATH` | `edge-tts` | Đường dẫn CLI `edge-tts` |
+| `EDGE_TTS_TIMEOUT_SECONDS` | `12` | Thời gian tối đa cho 1 đoạn `edge-tts` (giây); quá thời gian sẽ tự chuyển sang Google TTS dự phòng |
+| `TTS_FALLBACK_ENABLED` | `true` | Tự chuyển sang Google TTS miễn phí khi Edge-TTS bị giới hạn/ngắt kết nối |
 | `COOKIES_PATH` | — | Tuỳ chọn: file `cookies.txt` cho video giới hạn đăng nhập |
 | `MAX_UPLOAD_MB` | `2048` | Giới hạn dung lượng file tải lên |
 | `TRUST_PROXY` | `false` | Đặt `true` khi chạy sau reverse proxy |
@@ -123,7 +125,7 @@ Image dùng `node:22-bookworm-slim`, cài sẵn `ffmpeg`, `yt-dlp`, `yt-dlp-ejs`
 ### 3. Lồng tiếng theo khối (`server/src/core/processor.ts`, `services/tts.ts`, `services/audio.ts`)
 
 - Mỗi job = `videoId` + `voiceKey` (`female-r100`, `male-r105`, …). Job chia timeline thành khối `CHUNK_SECONDS` (mặc định 300s); nếu có đoạn phụ đề vắt qua mốc khối thì mốc được dời về đầu đoạn (lệch tối đa ~15s) để không cắt mất tiếng.
-- Với từng khối: dịch các đoạn thuộc khối (nếu chưa có) → gọi `edge-tts` cho từng đoạn (cache file `segs/<id>.mp3`, có giới hạn request đồng thời + retry) → `ffmpeg` ghép audio vào đúng mốc thời gian trong khối. Đoạn nào dài hơn khoảng trống tới đoạn kế tiếp sẽ được `atempo` tăng tốc tối đa 1.5x và cắt ở mốc đoạn kế tiếp (không bao giờ chồng tiếng); khối luôn dài đúng bằng thời lượng khối (phần trống là silence) để phát khớp timeline.
+- Với từng khối: dịch các đoạn thuộc khối (nếu chưa có) → gọi `edge-tts` cho từng đoạn (cache file `segs/<id>.mp3`, có giới hạn request đồng thời + retry); nếu Edge-TTS bị Microsoft ngắt kết nối/giới hạn thì tự dự phòng bằng **Google TTS miễn phí** (tạm dùng Google TTS vài chục giây rồi thử lại Edge) → `ffmpeg` ghép audio vào đúng mốc thời gian trong khối. Đoạn nào dài hơn khoảng trống tới đoạn kế tiếp sẽ được `atempo` tăng tốc tối đa 1.5x và cắt ở mốc đoạn kế tiếp (không bao giờ chồng tiếng); khối luôn dài đúng bằng thời lượng khối (phần trống là silence) để phát khớp timeline.
 - Bộ xử lý chạy nền tuần tự từng khối, lưu trạng thái vào `job.json`. Khối lỗi dừng chuỗi để tránh lỗi dây chuyền; người dùng có thể bấm **Thử lại** (xoá cache khối đó rồi chạy lại từ khối lỗi).
 - Khi người dùng tua tới khối chưa xong, client gọi `/priority` để khối đó được xử lý ngay sau khối đang làm dở.
 - Khi tất cả khối xong: `GET /audio` ghép `chunk-*.mp3` thành MP3 đầy đủ (cache `full.mp3`), `GET /subtitles.srt` xuất SRT tiếng Việt.
@@ -154,7 +156,7 @@ data/
   tmp/                       # file tạm khi upload
 ```
 
-- Khởi động lại server: phân tích đang dở được chạy tiếp (tái dùng audio/kết quả STT đã lưu), khối đang xử lý dở được đưa về `pending`, job đang xong dở tiếp tục.
+- Khởi động lại server: phân tích đang dở được chạy tiếp (tái dùng audio/kết quả STT đã lưu), khối đang xử lý dở được đưa về `pending`; khối lỗi cũ do thiếu API key hoặc Edge-TTS bị giới hạn cũng được đưa về `pending` để tự chạy lại bằng chế độ miễn phí; job đang xong dở tiếp tục.
 - Cache cũ hơn `CACHE_TTL_DAYS` ngày (không tính file đang được phân tích/xử lý) tự bị xoá khi server chạy và mỗi 6 giờ.
 - Xem lại tác vụ đang xem sau khi tải lại trang nhờ `?job=<jobId>`.
 
@@ -183,7 +185,7 @@ Mọi lỗi trả về dạng `{ "error": "thông báo tiếng Việt" }`.
 - Google Translate miễn phí là endpoint công khai không chính thức, có thể bị giới hạn tạm thời nếu gọi quá nhanh; hệ thống tự retry/backoff và báo lỗi tiếng Việt để thử lại khối. Muốn chất lượng dịch tự nhiên/ngữ cảnh tốt hơn thì điền `GEMINI_API_KEY` (server tự chuyển lại Gemini).
 - Whisper cục bộ chạy trên CPU nên video dài không có phụ đề sẽ chậm hơn Groq (model tiny nhanh, base chính xác hơn); kết quả từng khối được cache nên khởi động lại không phải nhận dạng lại. Không cần root/Shizuku.
 - Video tiếng Việt (theo metadata, phụ đề hoặc kết quả Whisper) được báo "không cần lồng tiếng" và không tạo bản dịch.
-- Giọng đọc dùng dịch vụ Edge-TTS công khai của Microsoft qua CLI `edge-tts`; nếu bị giới hạn, hệ thống tự retry và báo lỗi để thử lại khối.
+- Giọng đọc dùng dịch vụ Edge-TTS công khai của Microsoft qua CLI `edge-tts`; nếu bị giới hạn/ngắt kết nối, hệ thống tự retry rồi dự phòng bằng Google TTS miễn phí để khối không bị kẹt. Google TTS chỉ có một giọng tiếng Việt (nữ), nên khi Edge-TTS tạm lỗi giọng nam có thể tạm nghe giống giọng nữ; Edge-TTS sẽ tự thử lại sau ít giây.
 - Một số video không cho nhúng IFrame (lỗi 101/150) — khi đó hãy tải file lên.
 - File tải lên cần định dạng trình duyệt phát được (mp4/webm/mp3/m4a/wav/ogg…). Server vẫn nhận dạng và lồng tiếng được các định dạng khác nếu `ffmpeg` đọc được, nhưng trình phát gốc có thể không phát được hình ảnh.
 - Ứng dụng Android bong bóng nổi nằm trong thư mục `apk/` — xem `apk/README.md` (cần quyền hiển thị trên ứng dụng khác + truy cập thông báo; server chạy được cả khi không có API key).

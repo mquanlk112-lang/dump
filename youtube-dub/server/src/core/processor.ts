@@ -287,9 +287,15 @@ export async function ensureProcessing(jobId: string, kick = true): Promise<JobP
 
   if (!processor) {
     // Sau khi server khởi động lại, khối đang xử lý dở coi như chờ làm lại.
+    // Các lỗi cũ kiểu "thiếu API key" / Edge-TTS bị giới hạn cũng cho chạy lại với chế độ miễn phí mới.
     let dirty = false;
+    const legacyRetryable =
+      /Chưa cấu hình (?:GEMINI|GROQ)_API_KEY|Edge-TTS có thể đang bị giới hạn/i;
     for (const chunk of voiceJob.chunks) {
-      if (chunk.status === 'processing') {
+      if (
+        chunk.status === 'processing' ||
+        (chunk.status === 'error' && chunk.error && legacyRetryable.test(chunk.error))
+      ) {
         chunk.status = 'pending';
         chunk.error = undefined;
         dirty = true;
