@@ -225,7 +225,9 @@ router.post(
     const title = typeof req.body?.title === 'string' ? req.body.title : '';
     const artist = typeof req.body?.artist === 'string' ? req.body.artist : '';
     const duration = req.body?.duration === undefined ? undefined : Number(req.body.duration);
-    const source = req.body?.source === 'tiktok' ? 'tiktok' : 'youtube';
+    const rawSource = req.body?.source;
+    const source =
+      rawSource === 'tiktok' || rawSource === 'facebook' ? rawSource : 'youtube';
     const resolved = await resolveVideo({ title, artist, duration, source });
     res.json(resolved);
   }),

@@ -41,11 +41,23 @@ import java.util.regex.Pattern;
 /** Màn hình cài đặt: máy chủ, quyền, giọng đọc, bật/tắt bong bóng + nhận link chia sẻ từ YouTube. */
 public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 1001;
-    private static final int BG = 0xFF0F1115;
-    private static final int CARD = 0xFF171A21;
-    private static final int TEXT = 0xFFE9EBF0;
-    private static final int MUTED = 0xFF9AA1AD;
-    private static final int ACCENT = 0xFF5865F2;
+    public static final String EXTRA_OPEN_PASTE = "open_paste";
+
+    // Giao diện kiểu Meta + Discord: thanh đầu tối kiểu Discord, nội dung nền sáng + card trắng kiểu Meta.
+    private static final int BG = 0xFFF0F2F5;
+    private static final int CARD = 0xFFFFFFFF;
+    private static final int TEXT = 0xFF1C1E21;
+    private static final int MUTED = 0xFF65676B;
+    private static final int ACCENT = 0xFF0866FF;
+    private static final int SIDEBAR = 0xFF15171C;
+    private static final int SIDEBAR_TEXT = 0xFFF5F6F8;
+    private static final int SIDEBAR_MUTED = 0xFFA3A7AF;
+    private static final int BORDER = 0xFFDDE1E6;
+    private static final int BTN_BG = 0xFFE4E6EB;
+    private static final int BTN_TEXT = 0xFF1C1E21;
+    private static final int OK_GREEN = 0xFF1F7A3D;
+    private static final int WARN_AMBER = 0xFFB26A00;
+    private static final int ERR_RED = 0xFFC62828;
 
     private SharedPreferences prefs;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -92,8 +104,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(0xFF0C0F17);
-        getWindow().setNavigationBarColor(0xFF0B0D12);
+        getWindow().setStatusBarColor(SIDEBAR);
+        getWindow().setNavigationBarColor(SIDEBAR);
 
         prefs = getSharedPreferences(DubService.PREFS, MODE_PRIVATE);
         serverUrl = DubService.normalizeServerUrl(prefs.getString(DubService.KEY_SERVER, ""));
@@ -106,6 +118,7 @@ public class MainActivity extends Activity {
 
         buildUi();
         handleIntent(getIntent());
+        consumeOpenPaste(getIntent());
         refreshDynamic();
         if (!serverUrl.isEmpty()) checkServer();
         if (pendingForcedUrl == null && Build.VERSION.SDK_INT >= 33
@@ -124,7 +137,7 @@ public class MainActivity extends Activity {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radiusDp));
-        if (color == CARD) drawable.setStroke(dp(1), 0xFF262A31);
+        if (color == CARD) drawable.setStroke(dp(1), BORDER);
         return drawable;
     }
 
@@ -161,12 +174,13 @@ public class MainActivity extends Activity {
     private LinearLayout makeCard(LinearLayout parent, String heading) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(CARD, 16));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(rounded(CARD, 14));
+        card.setPadding(dp(16), dp(15), dp(16), dp(15));
+        card.setElevation(dp(1));
         parent.addView(card, matchParams(12));
         if (heading != null && !heading.isEmpty()) {
-            TextView title = tv(heading, 13f, ACCENT, true);
-            title.setLetterSpacing(0.03f);
+            TextView title = tv(heading, 11.5f, MUTED, true);
+            title.setLetterSpacing(0.08f);
             card.addView(title);
         }
         return card;
@@ -179,21 +193,67 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    private TextView makeBadge(String label) {
+        TextView badge = new TextView(this);
+        badge.setText(label);
+        badge.setTextColor(0xFFD7DAE0);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setPadding(dp(9), dp(5), dp(9), dp(5));
+        badge.setBackground(rounded(0xFF262B33, 99));
+        return badge;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
 
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(outer);
+
+        // Thanh đầu tối kiểu Discord: nhận diện thương hiệu + trạng thái chính.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setBackgroundColor(SIDEBAR);
+        header.setPadding(dp(18), dp(22), dp(18), dp(18));
+        outer.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout brandRow = row();
+        TextView mark = tv("VI", 15f, Color.WHITE, true);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(rounded(ACCENT, 12));
+        brandRow.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout brandText = new LinearLayout(this);
+        brandText.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams brandTextLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        brandTextLp.leftMargin = dp(12);
+        TextView heading = tv("Lồng tiếng video", 21f, SIDEBAR_TEXT, true);
+        brandText.addView(heading);
+        TextView sub = tv("YouTube, TikTok, Facebook… — bong bóng AI tự dịch và đọc tiếng Việt", 12f, SIDEBAR_MUTED, false);
+        sub.setLineSpacing(dp(2), 1f);
+        brandText.addView(sub, matchParams(2));
+        brandRow.addView(brandText, brandTextLp);
+        header.addView(brandRow);
+
+        LinearLayout badges = row();
+        badges.setPadding(0, dp(14), 0, 0);
+        badges.addView(makeBadge("7 giọng đọc"));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.leftMargin = dp(6);
+        badges.addView(makeBadge("Miễn phí, không cần API key"), bLp);
+        header.addView(badges);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(18), dp(16), dp(28));
-        scroll.addView(root);
-
-        TextView heading = tv("Lồng tiếng YouTube", 22f, TEXT, true);
-        root.addView(heading);
-        TextView sub = tv("Bong bóng AI tự dịch và đọc tiếng Việt khi bố xem YouTube", 13f, MUTED, false);
-        sub.setLineSpacing(dp(2), 1f);
-        root.addView(sub, matchParams(3));
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(16), dp(4), dp(16), dp(32));
+        outer.addView(root);
 
         // ------ Máy chủ ------
         LinearLayout serverCard = makeCard(root, "MÁY CHỦ");
@@ -205,7 +265,7 @@ public class MainActivity extends Activity {
         tvServerCheck.setLineSpacing(dp(2), 1f);
         serverCard.addView(tvServerCheck, matchParams(3));
         LinearLayout serverRow = row();
-        TextView btnServer = makeButton("Đổi máy chủ", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnServer = makeButton("Đổi máy chủ", BTN_BG, BTN_TEXT);
         btnServer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -213,7 +273,7 @@ public class MainActivity extends Activity {
             }
         });
         serverRow.addView(btnServer);
-        TextView btnCheck = makeButton("Kiểm tra kết nối", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnCheck = makeButton("Kiểm tra kết nối", BTN_BG, BTN_TEXT);
         LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         checkLp.leftMargin = dp(8);
@@ -233,10 +293,10 @@ public class MainActivity extends Activity {
         LinearLayout overlayTexts = new LinearLayout(this);
         overlayTexts.setOrientation(LinearLayout.VERTICAL);
         overlayTexts.addView(tv("Hiển thị bong bóng trên ứng dụng khác", 13f, TEXT, false));
-        tvOverlayState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
+        tvOverlayState = tv("Chưa bật", 11.5f, WARN_AMBER, false);
         overlayTexts.addView(tvOverlayState, matchParams(2));
         overlayRow.addView(overlayTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnOverlay = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
+        btnOverlay = makeButton("Bật", BTN_BG, BTN_TEXT);
         btnOverlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -250,10 +310,10 @@ public class MainActivity extends Activity {
         LinearLayout listenerTexts = new LinearLayout(this);
         listenerTexts.setOrientation(LinearLayout.VERTICAL);
         listenerTexts.addView(tv("Truy cập thông báo (đọc video YouTube đang phát)", 13f, TEXT, false));
-        tvListenerState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
+        tvListenerState = tv("Chưa bật", 11.5f, WARN_AMBER, false);
         listenerTexts.addView(tvListenerState, matchParams(2));
         listenerRow.addView(listenerTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnListener = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
+        btnListener = makeButton("Bật", BTN_BG, BTN_TEXT);
         btnListener.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -262,7 +322,7 @@ public class MainActivity extends Activity {
         });
         listenerRow.addView(btnListener);
         permCard.addView(listenerRow, matchParams(12));
-        TextView listenerHint = tv("Trong danh sách, chọn “Lồng tiếng YouTube” rồi gạt bật.", 11.5f, MUTED, false);
+        TextView listenerHint = tv("Trong danh sách, chọn “Lồng tiếng video” rồi gạt bật.", 11.5f, MUTED, false);
         listenerHint.setLineSpacing(dp(2), 1f);
         permCard.addView(listenerHint, matchParams(5));
 
@@ -270,10 +330,10 @@ public class MainActivity extends Activity {
         LinearLayout notifTexts = new LinearLayout(this);
         notifTexts.setOrientation(LinearLayout.VERTICAL);
         notifTexts.addView(tv("Cho phép gửi thông báo (chạy nền)", 13f, TEXT, false));
-        tvNotifState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
+        tvNotifState = tv("Chưa bật", 11.5f, WARN_AMBER, false);
         notifTexts.addView(tvNotifState, matchParams(2));
         notifRow.addView(notifTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnNotif = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
+        btnNotif = makeButton("Bật", BTN_BG, BTN_TEXT);
         btnNotif.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -288,7 +348,7 @@ public class MainActivity extends Activity {
         LinearLayout voiceCard = makeCard(root, "GIỌNG ĐỌC");
         LinearLayout voiceRow = row();
         for (final String voiceId : DubService.VOICE_IDS) {
-            TextView chip = makeButton(DubService.voiceLabelFor(voiceId), 0xFF23262D, 0xFFC9CED6);
+            TextView chip = makeButton(DubService.voiceLabelFor(voiceId), BTN_BG, MUTED);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -309,9 +369,9 @@ public class MainActivity extends Activity {
         TextView rateLabel = tv("Tốc độ đọc", 12f, MUTED, false);
         voiceCard.addView(rateLabel, matchParams(12));
         LinearLayout rateRow = row();
-        btnRate10 = makeButton("1.0x", 0xFF23262D, 0xFFC9CED6);
-        btnRate11 = makeButton("1.1x", 0xFF23262D, 0xFFC9CED6);
-        btnRate125 = makeButton("1.25x", 0xFF23262D, 0xFFC9CED6);
+        btnRate10 = makeButton("1.0x", BTN_BG, MUTED);
+        btnRate11 = makeButton("1.1x", BTN_BG, MUTED);
+        btnRate125 = makeButton("1.25x", BTN_BG, MUTED);
         View.OnClickListener rateClick = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -353,12 +413,12 @@ public class MainActivity extends Activity {
 
         tvServiceState = tv("Bong bóng đang tắt", 12.5f, TEXT, true);
         controlCard.addView(tvServiceState, matchParams(12));
-        tvServiceDetail = tv("Bấm nút trên rồi mở YouTube để bắt đầu.", 12f, MUTED, false);
+        tvServiceDetail = tv("Bấm nút trên rồi mở app video để bắt đầu.", 12f, MUTED, false);
         tvServiceDetail.setLineSpacing(dp(2), 1f);
         controlCard.addView(tvServiceDetail, matchParams(3));
 
         LinearLayout toolsRow = row();
-        TextView btnPaste = makeButton("Dán link", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnPaste = makeButton("Dán link", BTN_BG, BTN_TEXT);
         btnPaste.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -368,7 +428,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         plp.rightMargin = dp(4);
         toolsRow.addView(btnPaste, plp);
-        TextView btnYt = makeButton("Mở YouTube", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnYt = makeButton("Mở YouTube", BTN_BG, BTN_TEXT);
         btnYt.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -379,7 +439,7 @@ public class MainActivity extends Activity {
         ylp.leftMargin = dp(4);
         ylp.rightMargin = dp(4);
         toolsRow.addView(btnYt, ylp);
-        TextView btnWeb = makeButton("Mở web", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnWeb = makeButton("Mở web", BTN_BG, BTN_TEXT);
         btnWeb.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -391,7 +451,7 @@ public class MainActivity extends Activity {
         toolsRow.addView(btnWeb, wlp);
         controlCard.addView(toolsRow, matchParams(12));
 
-        TextView btnTestTone = makeButton("Nghe thử loa", 0xFF23262D, 0xFFE9EBF0);
+        TextView btnTestTone = makeButton("Nghe thử loa", BTN_BG, BTN_TEXT);
         btnTestTone.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -407,9 +467,9 @@ public class MainActivity extends Activity {
         LinearLayout helpCard = makeCard(root, "CÁCH DÙNG");
         TextView help = tv(
                 "1. Bật đủ 3 quyền ở trên rồi bấm “Bật bong bóng lồng tiếng”.\n"
-                        + "2. Mở YouTube và phát video bất kỳ. Bong bóng tự nhận video, phát hiện ngôn ngữ, dịch và đọc tiếng Việt khớp với video.\n"
+                        + "2. Mở YouTube, TikTok, Facebook… và phát video bất kỳ. Bong bóng tự nhận video, phát hiện ngôn ngữ, dịch và đọc tiếng Việt khớp với video.\n"
                         + "3. Chạm bong bóng để xem tiến độ, đổi giọng nam/nữ hoặc dừng; kéo để di chuyển.\n"
-                        + "4. Nếu không tự nhận ra video: trong YouTube bấm Chia sẻ → chọn “Lồng tiếng YouTube”, hoặc bấm “Dán link” ở đây.\n"
+                        + "4. Nếu không tự nhận ra video: bấm Chia sẻ → chọn “Lồng tiếng video”, hoặc bấm “Dán link” ở đây (mọi link yt-dlp hỗ trợ).\n"
                         + "5. Muốn tải MP3/SRT hoặc tải file lên: bấm “Mở web”. Không cần API key: server tự dùng Google Translate miễn phí và Whisper cục bộ khi thiếu key.",
                 12f, MUTED, false);
         help.setLineSpacing(dp(3), 1f);
@@ -425,10 +485,23 @@ public class MainActivity extends Activity {
         setIntent(intent);
         handleIntent(intent);
         refreshDynamic();
-        if (pendingForcedUrl != null) {
+        if (!consumeOpenPaste(intent) && pendingForcedUrl != null) {
             promptedFor = "";
             tryAutoStartPending();
         }
+    }
+
+    /** Mở app từ bảng nổi (nút "Mở app") thì bật luôn hộp thoại dán link. */
+    private boolean consumeOpenPaste(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_OPEN_PASTE, false)) return false;
+        intent.removeExtra(EXTRA_OPEN_PASTE);
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!destroyed) showPasteLinkDialog();
+            }
+        });
+        return true;
     }
 
     @Override
@@ -484,9 +557,9 @@ public class MainActivity extends Activity {
         if (Intent.ACTION_SEND.equals(action)) {
             String text = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (text == null || text.trim().isEmpty()) text = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-            candidate = extractYoutubeUrl(text);
+            candidate = extractVideoUrl(text);
         } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            candidate = extractYoutubeUrl(intent.getData().toString());
+            candidate = extractVideoUrl(intent.getData().toString());
         }
         if (candidate != null) {
             pendingForcedUrl = candidate;
@@ -495,13 +568,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String extractYoutubeUrl(String text) {
+    /** Nhận mọi link video http(s): YouTube, TikTok, Facebook, Dailymotion… (yt-dlp hỗ trợ). */
+    private String extractVideoUrl(String text) {
         if (text == null) return null;
-        Pattern pattern = Pattern.compile(
-                "(?:https?://)?(?:www\\.|m\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s<>\"']+",
-                Pattern.CASE_INSENSITIVE);
+        Pattern pattern = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
         Matcher matcher = pattern.matcher(text);
-        if (!matcher.find()) return null;
+        if (!matcher.find()) {
+            pattern = Pattern.compile("(?:www\\.|m\\.)?(?:[a-z0-9-]+\\.)+[a-z]{2,}/[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
+            matcher = pattern.matcher(text);
+            if (!matcher.find()) return null;
+        }
         String url = matcher.group();
         while (url.length() > 0 && ".,;)]}\"'".indexOf(url.charAt(url.length() - 1)) >= 0) {
             url = url.substring(0, url.length() - 1);
@@ -522,7 +598,7 @@ public class MainActivity extends Activity {
         if (!DubService.hasOverlayAccess(this)) {
             if (!"overlay".equals(promptedFor)) {
                 promptedFor = "overlay";
-                Toast.makeText(this, "Hãy bật quyền “Hiển thị trên ứng dụng khác” cho Lồng tiếng YouTube.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Hãy bật quyền “Hiển thị trên ứng dụng khác” cho Lồng tiếng video.", Toast.LENGTH_LONG).show();
                 openOverlaySettings();
             }
             return;
@@ -530,7 +606,7 @@ public class MainActivity extends Activity {
         if (!DubService.hasNotificationAccess(this)) {
             if (!"listener".equals(promptedFor)) {
                 promptedFor = "listener";
-                Toast.makeText(this, "Hãy bật quyền Truy cập thông báo cho Lồng tiếng YouTube.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Hãy bật quyền Truy cập thông báo cho Lồng tiếng video.", Toast.LENGTH_LONG).show();
                 openListenerSettings();
             }
             return;
@@ -558,7 +634,7 @@ public class MainActivity extends Activity {
         if (moveBack) {
             moveTaskToBack(true);
         } else {
-            Toast.makeText(this, "Đã bật bong bóng. Mở YouTube và phát video nhé!", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Đã bật bong bóng. Mở app video và phát video nhé!", Toast.LENGTH_LONG).show();
         }
         uiHandler.postDelayed(new Runnable() {
             @Override
@@ -596,24 +672,24 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(8), dp(22), dp(4));
-        TextView hint = tv("Dán link video YouTube (youtube.com/watch?v=... hoặc youtu.be/...). Bong bóng sẽ tự lồng tiếng khi bố phát video đó trên YouTube.",
+        TextView hint = tv("Dán link video bất kỳ: YouTube, TikTok, Facebook, Dailymotion… Bong bóng sẽ tự lồng tiếng cho video đó.",
                 13f, MUTED, false);
         hint.setLineSpacing(dp(3), 1f);
         box.addView(hint);
 
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("https://www.youtube.com/watch?v=...");
+        input.setHint("https://www.youtube.com/watch?v=... hoặc https://www.tiktok.com/@.../video/...");
         input.setSingleLine(true);
         input.setTextColor(TEXT);
-        input.setHintTextColor(0xFF6F7A8B);
+        input.setHintTextColor(0xFF8A8D91);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ip.topMargin = dp(12);
         box.addView(input, ip);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Dán link YouTube");
+        builder.setTitle("Dán link video");
         builder.setView(box);
         builder.setPositiveButton("Bắt đầu", null);
         builder.setNegativeButton("Huỷ", null);
@@ -624,9 +700,9 @@ public class MainActivity extends Activity {
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        String url = extractYoutubeUrl(input.getText().toString());
+                        String url = extractVideoUrl(input.getText().toString());
                         if (url == null) {
-                            input.setError("Link YouTube không hợp lệ. Ví dụ: https://youtu.be/...");
+                            input.setError("Link video không hợp lệ. Ví dụ: https://youtu.be/...");
                             return;
                         }
                         dialog.dismiss();
@@ -885,13 +961,13 @@ public class MainActivity extends Activity {
         tvServer.setText(serverUrl.isEmpty() ? "Chưa cấu hình" : serverUrl);
         tvServerCheck.setText(serverCheckState);
         if (serverCheckOk) {
-            tvServerCheck.setTextColor(0xFF6FD598);
+            tvServerCheck.setTextColor(OK_GREEN);
         } else if (checkingServer) {
             tvServerCheck.setTextColor(MUTED);
         } else if (serverUrl.isEmpty()) {
-            tvServerCheck.setTextColor(0xFFF0B232);
+            tvServerCheck.setTextColor(WARN_AMBER);
         } else {
-            tvServerCheck.setTextColor(0xFFFCA5A5);
+            tvServerCheck.setTextColor(ERR_RED);
         }
     }
 
@@ -909,7 +985,7 @@ public class MainActivity extends Activity {
         input.setHint("http://192.168.1.10:3000");
         input.setSingleLine(true);
         input.setTextColor(TEXT);
-        input.setHintTextColor(0xFF6F7A8B);
+        input.setHintTextColor(0xFF8A8D91);
         if (!serverUrl.isEmpty()) input.setText(serverUrl);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -997,8 +1073,8 @@ public class MainActivity extends Activity {
             button.setBackground(rounded(ACCENT, 10));
             button.setTextColor(Color.WHITE);
         } else {
-            button.setBackground(rounded(0xFF23262D, 10));
-            button.setTextColor(0xFFC9CED6);
+            button.setBackground(rounded(BTN_BG, 10));
+            button.setTextColor(BTN_TEXT);
         }
     }
 
@@ -1014,7 +1090,7 @@ public class MainActivity extends Activity {
     private void setPermissionState(TextView stateView, TextView button, boolean on, String onLabel) {
         if (stateView == null) return;
         stateView.setText(on ? "Đã bật" : "Chưa bật");
-        stateView.setTextColor(on ? 0xFF6FD598 : 0xFFF0B232);
+        stateView.setTextColor(on ? OK_GREEN : WARN_AMBER);
         if (button != null) button.setText(on ? onLabel : "Bật");
     }
 
@@ -1037,16 +1113,16 @@ public class MainActivity extends Activity {
             String title = prefs.getString(DubService.KEY_SERVICE_TITLE, "");
             String status = prefs.getString(DubService.KEY_SERVICE_STATUS, "");
             btnToggle.setText("Tắt bong bóng");
-            btnToggle.setBackground(rounded(0xFF7F1D1D, 14));
-            btnToggle.setTextColor(0xFFFEE2E2);
+            btnToggle.setBackground(rounded(0xFFFFEBEC, 14));
+            btnToggle.setTextColor(0xFFD93025);
             tvServiceState.setText(title.isEmpty() ? "Bong bóng đang bật" : "Bong bóng đang bật • " + title);
-            tvServiceDetail.setText(status.isEmpty() ? "Đang chờ YouTube…" : status);
+            tvServiceDetail.setText(status.isEmpty() ? "Đang chờ video…" : status);
         } else {
             btnToggle.setText("Bật bong bóng lồng tiếng");
             btnToggle.setBackground(rounded(ACCENT, 14));
             btnToggle.setTextColor(Color.WHITE);
             tvServiceState.setText("Bong bóng đang tắt");
-            tvServiceDetail.setText("Bấm nút trên rồi mở YouTube để bắt đầu.");
+            tvServiceDetail.setText("Bấm nút trên rồi mở app video để bắt đầu.");
         }
     }
 }

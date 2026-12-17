@@ -40,6 +40,25 @@ function jobStateLabel(status: PublicJob['status']): string {
   }
 }
 
+function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+        <path
+          d="M5 7.6A2.6 2.6 0 0 1 7.6 5h11.8A2.6 2.6 0 0 1 22 7.6v8.8a2.6 2.6 0 0 1-2.6 2.6h-6.1l-4.8 3.6c-.7.5-1.7 0-1.7-.9V19a2.6 2.6 0 0 1-1.8-2.5V7.6Z"
+          fill="#fff"
+        />
+        <path
+          d="M11.2 9.2v5.6c0 .8.9 1.3 1.6.9l4.8-2.9c.7-.4.7-1.4 0-1.8l-4.8-2.9c-.7-.4-1.6.1-1.6.9Z"
+          fill="#0866ff"
+        />
+        <circle cx="24.5" cy="20.5" r="3.5" fill="#5865f2" />
+        <path d="M23 19.2v2.6l2.2-1.3L23 19.2Z" fill="#fff" />
+      </svg>
+    </span>
+  );
+}
+
 function JobHeader({ job }: { job: PublicJob }) {
   const forceHours = job.duration >= 3600;
   const pct =
@@ -98,28 +117,35 @@ function JobHeader({ job }: { job: PublicJob }) {
 
 function Intro() {
   return (
-    <section className="card intro-card">
-      <h2>Cách hoạt động</h2>
+    <section className="card intro-card" id="guide">
+      <div className="card-head">
+        <div>
+          <span className="section-kicker">Cách hoạt động</span>
+          <h2>Ba bước, không cần API key</h2>
+        </div>
+        <span className="soft-tag">Google Translate + Whisper cục bộ</span>
+      </div>
       <ol className="intro-steps">
         <li>
-          <strong>Dán link video (YouTube, TikTok…) hoặc tải file lên.</strong> Video có phụ đề sẽ ưu tiên dùng
-          phụ đề gốc; không có phụ đề thì tải audio và nhận dạng bằng Groq Whisper hoặc Whisper
-          cục bộ (miễn phí, không cần API key). Video tiếng Việt sẽ được báo và bỏ qua.
+          <strong>Dán link hoặc tải file lên.</strong> YouTube, TikTok, Facebook, Dailymotion… mọi
+          link yt-dlp hỗ trợ. Video có phụ đề sẽ dùng phụ đề gốc; không có thì tải audio và nhận
+          dạng bằng Whisper cục bộ (hoặc Groq nếu có key). Video tiếng Việt sẽ được báo và bỏ qua.
         </li>
         <li>
-          <strong>AI dịch từng đoạn sang tiếng Việt.</strong> Dùng Gemini nếu có API key, hoặc
-          Google Translate miễn phí khi không có key; bản dịch được viết gọn để vừa thời lượng
-          từng đoạn.
+          <strong>Dịch từng đoạn sang tiếng Việt.</strong> Dùng Gemini nếu có API key, hoặc Google
+          Translate miễn phí khi không có key; bản dịch được viết gọn để vừa thời lượng từng đoạn.
         </li>
         <li>
           <strong>Nghe lồng tiếng và tải về.</strong> Video dài được chia khối ~5 phút: khối đầu
-          phát được ngay khi xong, các khối sau tự hoàn tất. Khi mọi khối xong, bạn tải được MP3
-          lồng tiếng và phụ đề SRT.
+          phát được ngay khi xong, các khối sau tự hoàn tất. Xong hết thì tải MP3 lồng tiếng và phụ
+          đề SRT.
         </li>
       </ol>
     </section>
   );
 }
+
+const SIDEBAR_VOICES = Object.entries(VOICE_LABELS) as Array<[Voice, string]>;
 
 export default function App() {
   const [job, setJob] = useState<PublicJob | null>(null);
@@ -259,101 +285,166 @@ export default function App() {
   const canApply = Boolean(job && (job.voice !== voice || job.rate !== rate));
 
   return (
-    <div className="app">
-      <header className="app-header">
-        <div className="container header-inner">
-          <div className="brand-mark" aria-hidden="true">
-            ▶
-          </div>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <BrandMark />
           <div>
-            <h1>Lồng tiếng video</h1>
-            <p>YouTube, TikTok hay file tải lên — nghe tiếng Việt, giữ hình ảnh và âm thanh gốc.</p>
+            <strong>Lồng tiếng video</strong>
+            <span>Nghe tiếng Việt, giữ hình ảnh gốc</span>
           </div>
         </div>
-      </header>
 
-      <main className="container main">
-        <SearchBar
-          voice={voice}
-          rate={rate}
-          busy={busy}
-          canApply={canApply}
-          onVoiceChange={setVoice}
-          onRateChange={setRate}
-          onSubmitUrl={startUrl}
-          onUpload={startUpload}
-          onApply={applyVoice}
-        />
+        <nav className="sidebar-nav" aria-label="Điều hướng chính">
+          <span className="nav-section">Bảng điều khiển</span>
+          <a className="nav-item is-active" href="#composer">
+            <span className="nav-icon" aria-hidden="true">
+              ▶
+            </span>
+            Lồng tiếng video
+          </a>
+          <a className="nav-item" href="#workspace">
+            <span className="nav-icon" aria-hidden="true">
+              ≡
+            </span>
+            Đang xử lý
+          </a>
+          <a className="nav-item" href="#guide">
+            <span className="nav-icon" aria-hidden="true">
+              ?
+            </span>
+            Cách hoạt động
+          </a>
 
-        {error && (
-          <div className="alert alert-error" role="alert">
-            <span>{error}</span>
-            <button
-              type="button"
-              className="alert-close"
-              onClick={() => setError(null)}
-              aria-label="Đóng thông báo"
-            >
-              ×
-            </button>
-          </div>
-        )}
+          <span className="nav-section">Giọng đọc</span>
+          <ul className="voice-roster">
+            {SIDEBAR_VOICES.map(([id, label], index) => (
+              <li key={id}>
+                <span className={`voice-dot voice-dot--${index % 4}`} aria-hidden="true" />
+                {label}
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-        {!job && !loadingSaved && <Intro />}
+        <div className="sidebar-card">
+          <span className="sidebar-badge">Miễn phí 100%</span>
+          <strong>Không cần API key</strong>
+          <p>
+            Google Translate + Whisper cục bộ. Giọng Edge-TTS ưu tiên, tự chuyển Google TTS khi bị
+            giới hạn.
+          </p>
+        </div>
 
-        {loadingSaved && !job && (
-          <div className="card state-card" aria-live="polite">
-            <span className="spinner" aria-hidden="true" />
+        <div className="sidebar-foot">yt-dlp · ffmpeg · Edge-TTS · chạy trên máy chủ của bạn</div>
+      </aside>
+
+      <div className="app-main">
+        <header className="topbar">
+          <div className="topbar-inner">
             <div>
-              <strong>Đang tải lại tác vụ đã lưu…</strong>
+              <div className="page-kicker">{job ? 'Đang xử lý' : 'Bảng điều khiển'}</div>
+              <h1 className="page-title">
+                {job ? 'Lồng tiếng video của bạn' : 'Dán link, nghe tiếng Việt'}
+              </h1>
+            </div>
+            <div className="topbar-meta">
+              <span className="top-pill">
+                <span className="status-dot" aria-hidden="true" />
+                Sẵn sàng
+              </span>
+              <span className="top-pill">7 giọng đọc</span>
+              <span className="top-pill">Không giới hạn thời lượng</span>
             </div>
           </div>
-        )}
+        </header>
 
-        {job && (
-          <section className="job-section">
-            <JobHeader job={job} />
+        <main className="container main">
+          <div id="composer">
+            <SearchBar
+              voice={voice}
+              rate={rate}
+              busy={busy}
+              canApply={canApply}
+              onVoiceChange={setVoice}
+              onRateChange={setRate}
+              onSubmitUrl={startUrl}
+              onUpload={startUpload}
+              onApply={applyVoice}
+            />
+          </div>
 
-            {job.status === 'analyzing' && (
-              <div className="card state-card" aria-live="polite">
-                <span className="spinner" aria-hidden="true" />
-                <div>
-                  <strong>Đang phân tích video…</strong>
-                  <p>{job.analysisMessage || 'Đang kiểm tra phụ đề và chuẩn bị nguồn lời nói.'}</p>
-                  {job.title && job.title !== 'Video' && (
-                    <p className="state-sub">{job.title}</p>
-                  )}
-                </div>
+          {error && (
+            <div className="alert alert-error" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="alert-close"
+                onClick={() => setError(null)}
+                aria-label="Đóng thông báo"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {!job && !loadingSaved && <Intro />}
+
+          {loadingSaved && !job && (
+            <div className="card state-card" aria-live="polite">
+              <span className="spinner" aria-hidden="true" />
+              <div>
+                <strong>Đang tải lại tác vụ đã lưu…</strong>
               </div>
-            )}
+            </div>
+          )}
 
-            {job.status === 'error' && (
-              <div className="alert alert-error" role="alert">
-                <div>
-                  <strong>Không phân tích được video này.</strong>
-                  <p>{job.error || 'Hãy thử lại hoặc tải file audio/video lên.'}</p>
+          {job && (
+            <section className="job-section" id="workspace">
+              <JobHeader job={job} />
+
+              {job.status === 'analyzing' && (
+                <div className="card state-card" aria-live="polite">
+                  <span className="spinner" aria-hidden="true" />
+                  <div>
+                    <strong>Đang phân tích video…</strong>
+                    <p>{job.analysisMessage || 'Đang kiểm tra phụ đề và chuẩn bị nguồn lời nói.'}</p>
+                    {job.title && job.title !== 'Video' && (
+                      <p className="state-sub">{job.title}</p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {job.segments.length > 0 && (
-              <DubbingView
-                key={job.id}
-                job={job}
-                onRetryChunk={handleRetryChunk}
-                retryingIndex={retrying}
-              />
-            )}
-          </section>
-        )}
-      </main>
+              {job.status === 'error' && (
+                <div className="alert alert-error" role="alert">
+                  <div>
+                    <strong>Không phân tích được video này.</strong>
+                    <p>{job.error || 'Hãy thử lại hoặc tải file audio/video lên.'}</p>
+                  </div>
+                </div>
+              )}
 
-      <footer className="app-footer">
-        <div className="container">
-          API key (nếu có) chỉ nằm ở server. Không có key vẫn chạy được: dịch bằng Google
-          Translate miễn phí và nhận dạng lời nói bằng Whisper cục bộ. Giọng đọc dùng Edge-TTS.
-        </div>
-      </footer>
+              {job.segments.length > 0 && (
+                <DubbingView
+                  key={job.id}
+                  job={job}
+                  onRetryChunk={handleRetryChunk}
+                  retryingIndex={retrying}
+                />
+              )}
+            </section>
+          )}
+        </main>
+
+        <footer className="app-footer">
+          <div className="container">
+            API key (nếu có) chỉ nằm ở server. Không có key vẫn chạy được: dịch bằng Google
+            Translate miễn phí và nhận dạng lời nói bằng Whisper cục bộ. Giọng đọc dùng Edge-TTS,
+            tự chuyển Google TTS khi cần.
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

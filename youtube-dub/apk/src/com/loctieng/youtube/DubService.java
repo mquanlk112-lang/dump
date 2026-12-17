@@ -158,7 +158,17 @@ public class DubService extends Service implements OverlayBubble.Listener {
 
     private static String resolveSourceForPackage(String pkg) {
         if (pkg != null && (pkg.contains("musically") || pkg.contains("trill"))) return "tiktok";
+        if (pkg != null && pkg.contains("facebook")) return "facebook";
         return "youtube";
+    }
+
+    private static boolean isDigits(String value) {
+        if (value == null || value.isEmpty()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     public static double normalizeRate(double value) {
@@ -204,17 +214,23 @@ public class DubService extends Service implements OverlayBubble.Listener {
     // Metadata hiện tại / video đang hoạt động
     private String metaTitle = "";
     private String metaArtist = "";
+    private String metaMediaId = "";
+    private String metaMediaUri = "";
     private double metaDurationSec = 0;
     private String metaSignature = "";
 
     private String activeTitle = "";
     private String activeArtist = "";
+    private String activeMediaId = "";
+    private String activeMediaUri = "";
     private String activeBase = "";
     private String activeSignature = "";
     private double activeDurationSec = 0;
 
     private String candidateTitle = "";
     private String candidateArtist = "";
+    private String candidateMediaId = "";
+    private String candidateMediaUri = "";
     private String candidateBase = "";
     private String candidateSignature = "";
     private double candidateDurationSec = 0;
@@ -225,6 +241,9 @@ public class DubService extends Service implements OverlayBubble.Listener {
     private int epoch = 0;
     private String stage = ""; // "", "resolving", "creating", "voice"
     private String resolvingTitle = "";
+    private String resolveNote = "";
+    private int resolveRetryCount = 0;
+    private String resolveRetrySig = "";
     private String errorMessage = "";
     private boolean jobPollingActive = false;
     private boolean pollInFlight = false;
@@ -388,7 +407,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         builder.setSmallIcon(R.drawable.ic_bubble)
-                .setContentTitle("Lồng tiếng YouTube")
+                .setContentTitle("Lồng tiếng video")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setOngoing(true)
@@ -399,7 +418,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     }
 
     private void startForegroundCompat() {
-        String text = "Đang chờ YouTube…";
+        String text = "Đang chờ video…";
         lastNotifText = text;
         Notification notification = buildNotification(text);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -620,8 +639,9 @@ public class DubService extends Service implements OverlayBubble.Listener {
         if (title.isEmpty()) title = text(md, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
         String artist = text(md, MediaMetadata.METADATA_KEY_ARTIST);
         if (artist.isEmpty()) artist = text(md, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        android.media.MediaDescription desc = null;
         try {
-            android.media.MediaDescription desc = md.getDescription();
+            desc = md.getDescription();
             if (desc != null) {
                 if (title.isEmpty() && desc.getTitle() != null) title = desc.getTitle().toString().trim();
                 if (artist.isEmpty() && desc.getSubtitle() != null) artist = desc.getSubtitle().toString().trim();
@@ -636,13 +656,34 @@ public class DubService extends Service implements OverlayBubble.Listener {
             if (durMs > 0) durSec = durMs / 1000.0;
         } catch (Throwable ignored) {
         }
+        // Một số app (TikTok, Facebook, YouTube ReVanced…) công khai ID/URI video trong
+        // MediaSession. Có được thì dùng link trực tiếp, khỏi dò tên dễ ra nhầm video.
+        String mediaId = text(md, MediaMetadata.METADATA_KEY_MEDIA_ID);
+        if (mediaId.isEmpty()) mediaId = text(md, "android.media.metadata.MEDIA_ID");
+        if (mediaId.isEmpty() && desc != null) {
+            try {
+                if (desc.getMediaId() != null) mediaId = desc.getMediaId().trim();
+            } catch (Throwable ignored) {
+            }
+        }
+        String mediaUri = text(md, MediaMetadata.METADATA_KEY_MEDIA_URI);
+        if (mediaUri.isEmpty()) mediaUri = text(md, "android.media.metadata.MEDIA_URI");
+        if (mediaUri.isEmpty() && desc != null) {
+            try {
+                if (desc.getMediaUri() != null) mediaUri = desc.getMediaUri().toString().trim();
+            } catch (Throwable ignored) {
+            }
+        }
 
         String base = title + "\n" + artist;
-        boolean sameTitle = title.equals(metaTitle) && artist.equals(metaArtist);
+        boolean sameTitle = title.equals(metaTitle) && artist.equals(metaArtist)
+                && mediaId.equals(metaMediaId) && mediaUri.equals(metaMediaUri);
         if (sameTitle && Math.abs(durSec - metaDurationSec) < 0.4) return;
 
         metaTitle = title;
         metaArtist = artist;
+        metaMediaId = mediaId;
+        metaMediaUri = mediaUri;
         if (!sameTitle) metaDurationSec = durSec;
         else if (durSec > 0) metaDurationSec = durSec;
         double effectiveDur = metaDurationSec;
@@ -665,6 +706,8 @@ public class DubService extends Service implements OverlayBubble.Listener {
         // Metadata mới: đợi 450ms cho ổn định rồi mới coi là đổi video
         candidateTitle = title;
         candidateArtist = artist;
+        candidateMediaId = mediaId;
+        candidateMediaUri = mediaUri;
         candidateBase = base;
         candidateDurationSec = effectiveDur;
         candidateSignature = sig;
@@ -700,9 +743,11 @@ public class DubService extends Service implements OverlayBubble.Listener {
             }
             String title = candidateTitle;
             String artist = candidateArtist;
+            String mediaId = candidateMediaId;
+            String mediaUri = candidateMediaUri;
             double dur = candidateDurationSec;
             resetCandidateState();
-            onVideoChanged(title, artist, dur, base, sig);
+            onVideoChanged(title, artist, mediaId, mediaUri, dur, base, sig);
         }
     };
 
@@ -710,10 +755,28 @@ public class DubService extends Service implements OverlayBubble.Listener {
         mainHandler.removeCallbacks(candidateCheckRunnable);
         candidateTitle = "";
         candidateArtist = "";
+        candidateMediaId = "";
+        candidateMediaUri = "";
         candidateBase = "";
         candidateSignature = "";
         candidateDurationSec = 0;
         candidateAt = 0;
+    }
+
+    private void clearMetaAndActive() {
+        activeTitle = "";
+        activeArtist = "";
+        activeMediaId = "";
+        activeMediaUri = "";
+        activeBase = "";
+        activeSignature = "";
+        activeDurationSec = 0;
+        metaTitle = "";
+        metaArtist = "";
+        metaMediaId = "";
+        metaMediaUri = "";
+        metaDurationSec = 0;
+        metaSignature = "";
     }
 
     private void handleSessionLost() {
@@ -722,43 +785,33 @@ public class DubService extends Service implements OverlayBubble.Listener {
         playback = null;
         engine.setPlayback(null);
         if (forcedFlow) {
-            activeTitle = "";
-            activeArtist = "";
-            activeBase = "";
-            activeSignature = "";
-            activeDurationSec = 0;
-            metaTitle = "";
-            metaArtist = "";
-            metaDurationSec = 0;
-            metaSignature = "";
+            clearMetaAndActive();
             refreshUi();
             return;
         }
         resetForNewVideo();
-        activeTitle = "";
-        activeArtist = "";
-        activeBase = "";
-        activeSignature = "";
-        activeDurationSec = 0;
-        metaTitle = "";
-        metaArtist = "";
-        metaDurationSec = 0;
-        metaSignature = "";
+        clearMetaAndActive();
         stage = "";
         resolvingTitle = "";
+        resolveNote = "";
         engine.setPlayback(null);
         refreshUi();
     }
 
-    private void onVideoChanged(String title, String artist, double durSec, String base, String sig) {
+    private void onVideoChanged(String title, String artist, String mediaId, String mediaUri,
+                                double durSec, String base, String sig) {
         metaTitle = title;
         metaArtist = artist;
+        metaMediaId = mediaId == null ? "" : mediaId;
+        metaMediaUri = mediaUri == null ? "" : mediaUri;
         metaDurationSec = durSec;
         metaSignature = sig;
 
         if (forcedFlow) {
             activeTitle = title;
             activeArtist = artist;
+            activeMediaId = metaMediaId;
+            activeMediaUri = metaMediaUri;
             activeBase = base;
             activeSignature = sig;
             activeDurationSec = durSec;
@@ -773,9 +826,15 @@ public class DubService extends Service implements OverlayBubble.Listener {
 
         activeTitle = title;
         activeArtist = artist;
+        activeMediaId = metaMediaId;
+        activeMediaUri = metaMediaUri;
         activeBase = base;
         activeSignature = sig;
         activeDurationSec = durSec;
+        if (!sig.equals(resolveRetrySig)) {
+            resolveRetrySig = sig;
+            resolveRetryCount = 0;
+        }
 
         String cached = signatureToUrl.get(sig);
         if (cached != null && !cached.isEmpty()) {
@@ -872,6 +931,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     private void resetForNewVideo() {
         epoch++;
         mainHandler.removeCallbacks(pollRunnable);
+        mainHandler.removeCallbacks(resolveRetryRunnable);
         jobPollingActive = false;
         pollInFlight = false;
         pollFailCount = 0;
@@ -880,13 +940,49 @@ public class DubService extends Service implements OverlayBubble.Listener {
         engine.setJob(null);
         errorMessage = "";
         stage = "";
+        resolveNote = "";
         lastPriorityKey = "";
         lastRetryKey = "";
         downloading.clear();
         lastExpandedErrorKey = "";
     }
 
+    /** Link trực tiếp lấy từ MediaSession (ID/URI) nếu app đang phát có công khai. */
+    private String directVideoUrlForActive() {
+        String pkg = activePackage == null ? "" : activePackage;
+        String id = activeMediaId == null ? "" : activeMediaId.trim();
+        String uri = activeMediaUri == null ? "" : activeMediaUri.trim();
+        if (pkg.contains("musically") || pkg.contains("trill")) {
+            if (uri.startsWith("http") && uri.contains("tiktok")) return uri;
+            if (isDigits(id) && id.length() >= 10) return "https://m.tiktok.com/v/" + id + ".html";
+            return null;
+        }
+        if (pkg.contains("youtube")) {
+            if (uri.startsWith("http") && (uri.contains("youtube.com") || uri.contains("youtu.be"))) return uri;
+            if (id.matches("[A-Za-z0-9_-]{11}")) return "https://www.youtube.com/watch?v=" + id;
+            return null;
+        }
+        if (pkg.contains("facebook")) {
+            if (uri.startsWith("http") && (uri.contains("facebook.com") || uri.contains("fb.watch"))) return uri;
+            if (isDigits(id) && id.length() >= 8) return "https://www.facebook.com/watch/?v=" + id;
+            return null;
+        }
+        return null;
+    }
+
+    private final Runnable resolveRetryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || activeBase.isEmpty()) return;
+            beginResolveCurrent(true);
+        }
+    };
+
     private void beginResolveCurrent() {
+        beginResolveCurrent(false);
+    }
+
+    private void beginResolveCurrent(boolean retry) {
         if (activeBase.isEmpty()) return;
         if (serverUrl.isEmpty() || api == null) {
             errorMessage = "Chưa cấu hình địa chỉ máy chủ. Mở app để nhập địa chỉ.";
@@ -894,18 +990,34 @@ public class DubService extends Service implements OverlayBubble.Listener {
             refreshUi();
             return;
         }
+        if (!retry && !activeSignature.equals(resolveRetrySig)) {
+            resolveRetrySig = activeSignature;
+            resolveRetryCount = 0;
+        }
         resetForNewVideo();
-        stage = "resolving";
-        resolvingTitle = activeTitle.isEmpty() ? metaTitle : activeTitle;
-        refreshUi();
         final int myEpoch = epoch;
         final String title = activeTitle;
         final String artist = activeArtist;
         final String base = activeBase;
         final String sig = activeSignature;
         final double dur = activeDurationSec;
-        final DubApi client = api;
         final String source = resolveSourceForPackage(activePackage);
+
+        // Ưu tiên link trực tiếp nếu MediaSession có ID/URI video: khỏi dò tên, không sai video.
+        final String direct = directVideoUrlForActive();
+        if (direct != null && !direct.isEmpty()) {
+            if (!base.isEmpty() && !sig.isEmpty()) signatureToUrl.put(sig, direct);
+            stage = "creating";
+            resolvingTitle = title.isEmpty() ? "Video" : title;
+            refreshUi();
+            startCreateJob(direct, myEpoch);
+            return;
+        }
+
+        stage = "resolving";
+        resolvingTitle = activeTitle.isEmpty() ? metaTitle : activeTitle;
+        refreshUi();
+        final DubApi client = api;
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -924,6 +1036,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                                 resolvingTitle = resolved.title;
                             }
                             stage = "creating";
+                            resolveNote = "";
                             refreshUi();
                             startCreateJob(resolved.url, myEpoch);
                         }
@@ -934,6 +1047,18 @@ public class DubService extends Service implements OverlayBubble.Listener {
                         public void run() {
                             if (destroyed || myEpoch != epoch) return;
                             if (e.status == 0) maybeFallbackToLocal();
+                            // YouTube đôi khi trả kết quả tìm kiếm thiếu/khác lúc; với lỗi 422
+                            // (chưa khớp video) tự thử lại vài lần trước khi báo lỗi.
+                            if (e.status == 422 && "youtube".equals(source) && resolveRetryCount < 2) {
+                                resolveRetryCount++;
+                                errorMessage = "";
+                                stage = "resolving";
+                                resolveNote = "Chưa khớp ngay, đang thử nhận diện lại ("
+                                        + resolveRetryCount + "/2)…";
+                                refreshUi();
+                                mainHandler.postDelayed(resolveRetryRunnable, 3500L);
+                                return;
+                            }
                             failWith(e.getMessage());
                         }
                     });
@@ -988,16 +1113,8 @@ public class DubService extends Service implements OverlayBubble.Listener {
         forcedFlow = true;
         forcedUrl = url;
         forcedTitle = "";
-        activeTitle = "";
-        activeArtist = "";
-        activeBase = "";
-        activeSignature = "";
-        activeDurationSec = 0;
-        metaTitle = "";
-        metaArtist = "";
-        metaDurationSec = 0;
-        metaSignature = "";
-        resolvingTitle = "Video YouTube";
+        clearMetaAndActive();
+        resolvingTitle = "Video";
         errorMessage = "";
         stage = "creating";
         if (serverUrl.isEmpty() || api == null) {
@@ -1503,7 +1620,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
         if (forcedFlow && !forcedName.isEmpty()) return forcedName;
         if (!activeTitle.isEmpty()) return activeTitle;
         if (!resolvingTitle.isEmpty()) return resolvingTitle;
-        return "Lồng tiếng YouTube";
+        return "Lồng tiếng video";
     }
 
     private void refreshUi() {
@@ -1527,7 +1644,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
         boolean visible = forcedFlow || job != null || !stage.isEmpty() || !errorMessage.isEmpty()
                 || hasSession || !hasAccess || serverUrl.isEmpty();
 
-        String title = "Lồng tiếng YouTube";
+        String title = "Lồng tiếng video";
         String status;
         String meta = "";
         String label = "…";
@@ -1546,7 +1663,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
             label = "!";
             color = OverlayBubble.COLOR_RED;
             title = displayTitle(job, forcedName);
-            status = "Chưa bật quyền Truy cập thông báo. Mở app Lồng tiếng YouTube để bật rồi quay lại.";
+            status = "Chưa bật quyền Truy cập thông báo. Mở app Lồng tiếng video để bật rồi quay lại.";
         } else if (!errorMessage.isEmpty()) {
             errorState = true;
             showRetry = true;
@@ -1556,8 +1673,8 @@ public class DubService extends Service implements OverlayBubble.Listener {
             status = errorMessage;
             meta = metaLine(job);
         } else if ("resolving".equals(stage)) {
-            title = resolvingTitle.isEmpty() ? (metaTitle.isEmpty() ? "YouTube" : metaTitle) : resolvingTitle;
-            status = "Đang nhận diện video YouTube…";
+            title = resolvingTitle.isEmpty() ? (metaTitle.isEmpty() ? "Video" : metaTitle) : resolvingTitle;
+            status = resolveNote.isEmpty() ? "Đang nhận diện video…" : resolveNote;
             label = "…";
             color = OverlayBubble.COLOR_BLUE;
             meta = metaArtist;
@@ -1635,9 +1752,9 @@ public class DubService extends Service implements OverlayBubble.Listener {
                 meta = metaLine(job);
             }
         } else if (hasSession) {
-            title = metaTitle.isEmpty() ? "YouTube" : metaTitle;
+            title = metaTitle.isEmpty() ? "Video" : metaTitle;
             status = (pendingCandidate || metaTitle.isEmpty())
-                    ? "Đang nhận diện video YouTube…" : "Đang chờ thông tin video…";
+                    ? "Đang nhận diện video…" : "Đang chờ thông tin video…";
             label = "…";
             color = OverlayBubble.COLOR_BLUE;
             meta = metaArtist;
@@ -1647,7 +1764,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
             label = "…";
             color = OverlayBubble.COLOR_BLUE;
         } else {
-            status = "Đang chờ YouTube…";
+            status = "Đang chờ video…";
             label = "…";
             color = OverlayBubble.COLOR_SLATE;
         }
@@ -1684,7 +1801,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
             savedTitle = title;
             prefs.edit().putString(KEY_SERVICE_TITLE, title).apply();
         }
-        String notifText = title.isEmpty() || "Lồng tiếng YouTube".equals(title)
+        String notifText = title.isEmpty() || "Lồng tiếng video".equals(title)
                 ? status : title + " — " + status;
         updateNotification(notifText);
     }
@@ -1705,6 +1822,23 @@ public class DubService extends Service implements OverlayBubble.Listener {
             @Override
             public void run() {
                 if (!destroyed) retryNow();
+            }
+        });
+    }
+
+    @Override
+    public void onOpenAppRequested() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed) return;
+                try {
+                    Intent open = new Intent(DubService.this, MainActivity.class);
+                    open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    open.putExtra(MainActivity.EXTRA_OPEN_PASTE, true);
+                    startActivity(open);
+                } catch (Exception ignored) {
+                }
             }
         });
     }

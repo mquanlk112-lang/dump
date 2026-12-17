@@ -25,14 +25,24 @@ public final class OverlayBubble {
     public interface Listener {
         void onVoiceSelected(String voice);
         void onRetryRequested();
+        void onOpenAppRequested();
         void onStopRequested();
     }
 
-    public static final int COLOR_GREEN = 0xFF3BA55C;
-    public static final int COLOR_BLUE = 0xFF5865F2;
+    // Bảng nổi theo phong cách Meta (nền sáng, chữ đậm) + điểm nhấn xanh Discord/Meta.
+    public static final int COLOR_GREEN = 0xFF31A24C;
+    public static final int COLOR_BLUE = 0xFF0866FF;
     public static final int COLOR_AMBER = 0xFFE8A33D;
-    public static final int COLOR_RED = 0xFFED4245;
-    public static final int COLOR_SLATE = 0xFF9AA1AD;
+    public static final int COLOR_RED = 0xFFE5484D;
+    public static final int COLOR_SLATE = 0xFF8A8D91;
+
+    private static final int PANEL_BG = 0xFFFFFFFF;
+    private static final int PANEL_BORDER = 0xFFD9DDE3;
+    private static final int PANEL_TITLE = 0xFF1C1E21;
+    private static final int PANEL_TEXT = 0xFF4B4F56;
+    private static final int PANEL_MUTED = 0xFF65676B;
+    private static final int BTN_LIGHT = 0xFFE4E6EB;
+    private static final int BTN_LIGHT_TEXT = 0xFF1C1E21;
 
     private static final String PREFS = "dub_app";
     private static final String KEY_X = "bubble_x";
@@ -54,6 +64,7 @@ public final class OverlayBubble {
     private TextView metaView;
     private TextView voiceBtn;
     private TextView retryBtn;
+    private TextView openAppBtn;
     private TextView stopBtn;
 
     private WindowManager.LayoutParams params;
@@ -92,9 +103,9 @@ public final class OverlayBubble {
         button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         button.setTypeface(null, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(6), dp(8), dp(6), dp(8));
-        button.setTextColor(0xFFE9EBF0);
-        button.setBackground(rounded(0xFF23262D, 9));
+        button.setPadding(dp(6), dp(9), dp(6), dp(9));
+        button.setTextColor(BTN_LIGHT_TEXT);
+        button.setBackground(rounded(BTN_LIGHT, 9));
         button.setClickable(true);
         button.setFocusable(true);
         return button;
@@ -122,24 +133,28 @@ public final class OverlayBubble {
 
         panelView = new LinearLayout(context);
         panelView.setOrientation(LinearLayout.VERTICAL);
-        panelView.setBackground(rounded(0xF20F172A, 16));
-        panelView.setPadding(dp(14), dp(12), dp(14), dp(12));
-        panelView.setElevation(dp(8));
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(PANEL_BG);
+        panelBg.setCornerRadius(dp(18));
+        panelBg.setStroke(dp(1), PANEL_BORDER);
+        panelView.setBackground(panelBg);
+        panelView.setPadding(dp(16), dp(14), dp(16), dp(14));
+        panelView.setElevation(dp(10));
         panelView.setVisibility(View.GONE);
         LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(dp(PANEL_WIDTH_DP), LinearLayout.LayoutParams.WRAP_CONTENT);
         panelParams.topMargin = dp(8);
         root.addView(panelView, panelParams);
 
         titleView = new TextView(context);
-        titleView.setTextColor(0xFFF8FAFC);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        titleView.setTextColor(PANEL_TITLE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         titleView.setTypeface(null, Typeface.BOLD);
         titleView.setMaxLines(2);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         panelView.addView(titleView);
 
         statusView = new TextView(context);
-        statusView.setTextColor(0xFFCBD5E1);
+        statusView.setTextColor(PANEL_TEXT);
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         statusView.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
@@ -148,7 +163,7 @@ public final class OverlayBubble {
         panelView.addView(statusView, statusParams);
 
         metaView = new TextView(context);
-        metaView.setTextColor(0xFF9AA1AD);
+        metaView.setTextColor(PANEL_MUTED);
         metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -159,10 +174,12 @@ public final class OverlayBubble {
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams voiceRowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        voiceRowParams.topMargin = dp(10);
+        voiceRowParams.topMargin = dp(11);
         panelView.addView(voiceRow, voiceRowParams);
 
         voiceBtn = makePanelButton("Đổi giọng đọc");
+        voiceBtn.setTextColor(Color.WHITE);
+        voiceBtn.setBackground(rounded(COLOR_BLUE, 9));
         voiceBtn.setOnClickListener(v -> {
             if (listener != null) listener.onVoiceSelected(DubService.nextVoice(currentVoice));
         });
@@ -173,26 +190,30 @@ public final class OverlayBubble {
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams actionRowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        actionRowParams.topMargin = dp(7);
+        actionRowParams.topMargin = dp(8);
         panelView.addView(actionRow, actionRowParams);
 
         retryBtn = makePanelButton("Thử lại");
+        retryBtn.setTextColor(COLOR_BLUE);
+        retryBtn.setBackground(rounded(0xFFE7F3FF, 9));
         retryBtn.setOnClickListener(v -> {
             if (listener != null) listener.onRetryRequested();
         });
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        rp.rightMargin = dp(4);
-        actionRow.addView(retryBtn, rp);
+        actionRow.addView(retryBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        stopBtn = makePanelButton("Dừng bong bóng");
-        stopBtn.setTextColor(0xFFFEE2E2);
-        stopBtn.setBackground(rounded(0xFF7F1D1D, 9));
+        openAppBtn = makePanelButton("Mở app");
+        openAppBtn.setOnClickListener(v -> {
+            if (listener != null) listener.onOpenAppRequested();
+        });
+        actionRow.addView(openAppBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        stopBtn = makePanelButton("Dừng");
+        stopBtn.setTextColor(0xFFD93025);
+        stopBtn.setBackground(rounded(0xFFFFEBEC, 9));
         stopBtn.setOnClickListener(v -> {
             if (listener != null) listener.onStopRequested();
         });
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        sp.leftMargin = dp(4);
-        actionRow.addView(stopBtn, sp);
+        actionRow.addView(stopBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         final ViewConfiguration vc = ViewConfiguration.get(context);
         final int touchSlop = vc.getScaledTouchSlop();
@@ -393,26 +414,21 @@ public final class OverlayBubble {
             voiceBtn.setText("Giọng: " + DubService.voiceLabelFor(currentVoice) + " — đổi");
         }
         retryBtn.setVisibility(currentShowRetry ? View.VISIBLE : View.GONE);
-        if (currentShowRetry) {
-            LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) retryBtn.getLayoutParams();
-            rp.leftMargin = 0;
-            rp.rightMargin = dp(4);
-            rp.weight = 1f;
-            retryBtn.setLayoutParams(rp);
-            LinearLayout.LayoutParams sp = (LinearLayout.LayoutParams) stopBtn.getLayoutParams();
-            sp.leftMargin = dp(4);
-            sp.weight = 1f;
-            stopBtn.setLayoutParams(sp);
-        } else {
-            LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) retryBtn.getLayoutParams();
-            rp.leftMargin = 0;
-            rp.rightMargin = 0;
-            retryBtn.setLayoutParams(rp);
-            LinearLayout.LayoutParams sp = (LinearLayout.LayoutParams) stopBtn.getLayoutParams();
-            sp.leftMargin = 0;
-            sp.weight = 1f;
-            stopBtn.setLayoutParams(sp);
-        }
+        openAppBtn.setVisibility(currentShowRetry ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) retryBtn.getLayoutParams();
+        rp.leftMargin = 0;
+        rp.rightMargin = currentShowRetry ? dp(3) : 0;
+        rp.weight = currentShowRetry ? 1f : 0f;
+        retryBtn.setLayoutParams(rp);
+        LinearLayout.LayoutParams op = (LinearLayout.LayoutParams) openAppBtn.getLayoutParams();
+        op.leftMargin = currentShowRetry ? dp(3) : 0;
+        op.rightMargin = currentShowRetry ? dp(3) : 0;
+        op.weight = currentShowRetry ? 1f : 0f;
+        openAppBtn.setLayoutParams(op);
+        LinearLayout.LayoutParams sp = (LinearLayout.LayoutParams) stopBtn.getLayoutParams();
+        sp.leftMargin = currentShowRetry ? dp(3) : 0;
+        sp.weight = 1f;
+        stopBtn.setLayoutParams(sp);
     }
 
 }
