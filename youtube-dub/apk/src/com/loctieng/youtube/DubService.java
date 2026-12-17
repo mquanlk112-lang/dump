@@ -150,6 +150,12 @@ public class DubService extends Service implements OverlayBubble.Listener {
     private long sessionMissingSince = 0;
     private boolean hadActiveBubble = false;
     private volatile DubAudioEngine.Playback playback;
+    // Mẫu vị trí thô của YouTube: mốc thời gian ta tự ghi nhận lần đầu thấy mỗi vị trí,
+    // dùng làm gốc ngoại suy thay vì tin tuyệt đối getLastPositionUpdateTime().
+    private long samplePosMs = -1;
+    private long sampleFirstSeenMono = 0;
+    private int sampleState = -1;
+    private float sampleSpeed = -1f;
 
     // Metadata hiện tại / video đang hoạt động
     private String metaTitle = "";
@@ -498,6 +504,10 @@ public class DubService extends Service implements OverlayBubble.Listener {
     }
 
     private void releaseController() {
+        samplePosMs = -1;
+        sampleFirstSeenMono = 0;
+        sampleState = -1;
+        sampleSpeed = -1f;
         MediaController c = ytController;
         MediaController.Callback cb = ytCallback;
         ytController = null;
@@ -528,12 +538,20 @@ public class DubService extends Service implements OverlayBubble.Listener {
         if (md != null) extractMeta(md, now);
         int state = st != null ? st.getState() : PlaybackState.STATE_NONE;
         long pos = st != null ? Math.max(0, st.getPosition()) : 0;
-        long updateAt = st != null ? st.getLastPositionUpdateTime() : 0;
-        if (updateAt <= 0) updateAt = now;
         float speed = st != null ? st.getPlaybackSpeed() : 1.0f;
         if (speed <= 0.05f) speed = 1.0f;
+        // Ngoại suy vị trí theo mốc thời gian ta quan sát, không phụ thuộc
+        // getLastPositionUpdateTime() (một số bản YouTube/ROM đặt mốc này không nhất quán
+        // khiến vị trí bị đóng băng và audio bị tua đi tua lại một chỗ).
+        if (pos != samplePosMs || state != sampleState
+                || Math.abs(speed - sampleSpeed) > 0.01f || sampleFirstSeenMono <= 0) {
+            samplePosMs = pos;
+            sampleFirstSeenMono = now;
+            sampleState = state;
+            sampleSpeed = speed;
+        }
         DubAudioEngine.Playback pb = new DubAudioEngine.Playback(
-                state, pos, updateAt, speed, now, metaDurationSec);
+                state, pos, sampleFirstSeenMono, speed, now, metaDurationSec);
         playback = pb;
         engine.setPlayback(pb);
     }

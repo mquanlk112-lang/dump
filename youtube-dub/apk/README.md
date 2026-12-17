@@ -1,6 +1,6 @@
 # APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` (bản 2.1.1) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
+`youtube-dub.apk` (bản 2.1.2) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
 
 APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0.1:3000`; có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**. Nếu đang lưu link tunnel công khai (localhost.run, trycloudflare, ngrok…) đã hết hạn nhưng server cục bộ vẫn sống, app tự chuyển về `127.0.0.1:3000` và làm lại tác vụ hiện tại.
 
@@ -38,7 +38,7 @@ APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0
 ## Giới hạn đã biết
 
 - **Không cần API key**: thiếu key server tự dịch bằng Google Translate miễn phí và nhận dạng audio bằng Whisper cục bộ. Chất lượng dịch miễn phí không giữ ngữ cảnh tốt bằng Gemini; Whisper cục bộ chạy CPU nên video dài không có phụ đề sẽ chậm hơn Groq (kết quả được cache theo khối). Nếu server thiếu file Whisper cục bộ và video không có phụ đề, bong bóng hiện `!` kèm hướng dẫn chạy script setup; trạng thái kết nối trong app hiển thị rõ đang dùng chế độ miễn phí hay API key.
-- Đồng bộ dựa trên vị trí MediaSession do YouTube cung cấp; tùy phiên bản YouTube/HyperOS, vị trí có thể cập nhật không đều, khi đó audio tự seek bù (sai lệch thực tế có thể lớn hơn mức lý tưởng 120ms).
+- Đồng bộ dựa trên vị trí MediaSession do YouTube cung cấp; app tự ghi mốc thời gian khi quan sát mỗi vị trí mới rồi ngoại suy, không phụ thuộc `getLastPositionUpdateTime()` (có thể không nhất quán ở một số bản YouTube/ROM). Tùy phiên bản YouTube/HyperOS, vị trí có thể cập nhật không đều, khi đó audio tự seek bù (sai lệch thực tế có thể lớn hơn mức lý tưởng 120ms). Trong app có nút **Nghe thử loa** (phát 2 tiếng bíp bằng đúng đường phát `MediaPlayer` của giọng Việt) để phân biệt lỗi loa với lỗi đồng bộ/tải.
 - Khi đọc tiếng Việt, YouTube được hệ thống tự hạ âm lượng gốc (duck) chứ không tắt hẳn, nên vẫn có thể nghe nhỏ tiếng gốc lẫn giọng đọc. Cách cũ hạ `STREAM_MUSIC` về 0 bị câm luôn giọng đọc trên máy không bật accessibility volume riêng (do `STREAM_ACCESSIBILITY` bị alias về `STREAM_MUSIC` và app thường không có quyền đổi âm lượng accessibility), nên bản 2.1.1 đã bỏ cách đó.
 - Một số video không cho tải/phụ đề sẽ báo lỗi; có thể dùng web app (nút **Mở web**) để tải file lên hoặc tải MP3/SRT.
 - Bản APK dùng **debug keystore** (`build/debug.keystore`, không commit) — phù hợp dùng cá nhân. Muốn phát hành rộng rãi hãy tự ký bằng keystore riêng.

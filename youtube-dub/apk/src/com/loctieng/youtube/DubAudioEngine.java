@@ -395,6 +395,7 @@ final class DubAudioEngine {
             mp.setAudioAttributes(dubAttributes);
             mp.setDataSource(file.getAbsolutePath());
             mp.prepare();
+            mp.setVolume(1.0f, 1.0f);
             final MediaPlayer created = mp;
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override

@@ -60,6 +60,22 @@ async function main(): Promise<void> {
   if (config.trustProxy) app.set('trust proxy', 1);
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+  // Log mọi request API để chẩn đoán phía client (app Android có gọi xuống server không,
+  // tải đoạn audio có thành công không). User-Agent giúp phân biệt app với curl/trình duyệt.
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      const ua = String(req.headers['user-agent'] ?? '').slice(0, 60);
+      console.log(
+        `[http] ${new Date().toISOString()} ${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - startedAt}ms) ua="${ua}"`,
+      );
+    });
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({

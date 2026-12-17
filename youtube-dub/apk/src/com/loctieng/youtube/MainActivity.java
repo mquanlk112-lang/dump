@@ -9,6 +9,8 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,6 +30,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,6 +76,7 @@ public class MainActivity extends Activity {
     private TextView btnToggle;
     private TextView tvServiceState;
     private TextView tvServiceDetail;
+    private MediaPlayer testPlayer;
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -386,6 +391,18 @@ public class MainActivity extends Activity {
         toolsRow.addView(btnWeb, wlp);
         controlCard.addView(toolsRow, matchParams(12));
 
+        TextView btnTestTone = makeButton("Nghe thử loa", 0xFF1E2638, 0xFFC7D2FE);
+        btnTestTone.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                playTestTone();
+            }
+        });
+        controlCard.addView(btnTestTone, matchParams(8));
+        TextView testHint = tv("Bấm “Nghe thử loa”: nếu nghe 2 tiếng bíp mà vẫn không nghe giọng Việt khi xem video thì lỗi nằm ở đồng bộ/tải audio, không phải loa.", 12f, MUTED, false);
+        testHint.setLineSpacing(dp(2), 1f);
+        controlCard.addView(testHint, matchParams(4));
+
         // ------ Hướng dẫn ------
         LinearLayout helpCard = makeCard(root, "CÁCH DÙNG");
         TextView help = tv(
@@ -433,6 +450,10 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         uiHandler.removeCallbacksAndMessages(null);
+        if (testPlayer != null) {
+            try { testPlayer.release(); } catch (Exception ignored) { }
+            testPlayer = null;
+        }
         super.onDestroy();
     }
 
@@ -676,6 +697,95 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Không mở được trình duyệt.", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    // ------------------------- Nghe thử loa -------------------------
+
+    /** Phát 2 tiếng bíp bằng đúng đường phát của giọng Việt (MediaPlayer + USAGE_MEDIA/SPEECH). */
+    private void playTestTone() {
+        try {
+            if (testPlayer != null) {
+                try { testPlayer.release(); } catch (Exception ignored) { }
+                testPlayer = null;
+            }
+            File wav = new File(getCacheDir(), "test-tone.wav");
+            writeTestToneWav(wav);
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            mp.setDataSource(wav.getAbsolutePath());
+            mp.prepare();
+            mp.setVolume(1.0f, 1.0f);
+            final MediaPlayer created = mp;
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer mediaPlayer) {
+                    if (testPlayer == created) testPlayer = null;
+                    try { created.release(); } catch (Exception ignored) { }
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override
+                public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                    if (testPlayer == created) testPlayer = null;
+                    try { created.release(); } catch (Exception ignored) { }
+                    return true;
+                }
+            });
+            testPlayer = mp;
+            mp.start();
+            Toast.makeText(this, "Đang phát tiếng bíp kiểm tra loa…", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Không phát được tiếng kiểm tra: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void writeTestToneWav(File out) throws Exception {
+        final int sampleRate = 22050;
+        final int seconds = 2;
+        final int totalSamples = sampleRate * seconds;
+        byte[] data = new byte[totalSamples * 2];
+        for (int i = 0; i < totalSamples; i++) {
+            double t = i / (double) sampleRate;
+            double amp = 0;
+            double freq = 0;
+            if (t < 0.5) { freq = 880; }
+            else if (t >= 0.8 && t < 1.3) { freq = 1320; }
+            if (freq > 0) {
+                double edge = Math.min(1.0, Math.min(t, Math.abs(t - (freq < 1000 ? 0.5 : 1.3))) * 40.0 + 0.1);
+                amp = 0.7 * Math.min(1.0, edge) * Math.sin(2 * Math.PI * freq * t);
+            }
+            int v = (int) Math.round(amp * 32767);
+            data[i * 2] = (byte) (v & 0xFF);
+            data[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
+        }
+        File parent = out.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            fos.write(new byte[]{'R', 'I', 'F', 'F'});
+            fos.write(intLE(36 + data.length));
+            fos.write(new byte[]{'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+            fos.write(intLE(16));
+            fos.write(shortLE(1));
+            fos.write(shortLE(1));
+            fos.write(intLE(sampleRate));
+            fos.write(intLE(sampleRate * 2));
+            fos.write(shortLE(2));
+            fos.write(shortLE(16));
+            fos.write(new byte[]{'d', 'a', 't', 'a'});
+            fos.write(intLE(data.length));
+            fos.write(data);
+        }
+    }
+
+    private static byte[] intLE(int v) {
+        return new byte[]{(byte) v, (byte) (v >> 8), (byte) (v >> 16), (byte) (v >> 24)};
+    }
+
+    private static byte[] shortLE(int v) {
+        return new byte[]{(byte) v, (byte) (v >> 8)};
     }
 
     // ------------------------- Máy chủ -------------------------
