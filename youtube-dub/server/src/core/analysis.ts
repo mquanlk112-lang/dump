@@ -71,7 +71,7 @@ function baseSource(
   return {
     videoId: info.id,
     url,
-    title: info.title || 'Video YouTube',
+    title: info.title || 'Video',
     description: info.description || '',
     duration: Number(info.duration) || 0,
     language,
@@ -110,7 +110,7 @@ async function runInfoAnalysis(info: YtdlpInfo, url: string): Promise<void> {
     status: 'analyzing',
     message: 'Đang kiểm tra phụ đề của video…',
     error: undefined,
-    title: info.title || 'Video YouTube',
+    title: info.title || 'Video',
     description: info.description || '',
     duration: info.duration,
     url,

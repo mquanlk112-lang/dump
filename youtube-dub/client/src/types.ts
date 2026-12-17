@@ -1,4 +1,11 @@
-export type Voice = 'female' | 'male';
+export type Voice =
+  | 'female'
+  | 'male'
+  | 'female-google'
+  | 'female-high'
+  | 'female-low'
+  | 'male-high'
+  | 'male-low';
 export type ChunkStatus = 'pending' | 'processing' | 'done' | 'error';
 export type JobStatus = 'analyzing' | 'ready' | 'done' | 'error';
 export type SourceType = 'subtitles' | 'auto-subtitles' | 'audio';

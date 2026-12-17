@@ -7,6 +7,7 @@ export interface ResolveInput {
   title: string;
   artist?: string;
   duration?: number;
+  source?: string;
 }
 
 export interface ResolvedVideo {
@@ -26,6 +27,7 @@ interface SearchEntry {
   channel?: string;
   uploader?: string;
   url?: string;
+  webpage_url?: string;
 }
 
 interface SearchResult {
@@ -76,7 +78,9 @@ function durationTolerance(duration: number): number {
 }
 
 function scoreCandidate(entry: SearchEntry, input: ResolveInput): { score: number; durationOk: boolean } | null {
-  if (!entry.id || !/^[A-Za-z0-9_-]{11}$/.test(entry.id)) return null;
+  const platform = input.source === 'tiktok' ? 'tiktok' : 'youtube';
+  if (!entry.id) return null;
+  if (platform !== 'tiktok' && !/^[A-Za-z0-9_-]{11}$/.test(entry.id)) return null;
   const title = entry.title || '';
   if (!title) return null;
 
@@ -111,10 +115,11 @@ export function clearResolveCache(): void {
 
 function cacheKey(input: ResolveInput): string {
   const duration = Number.isFinite(input.duration) ? Math.round(Number(input.duration)) : 0;
-  return `${normalizeText(input.title)}|${normalizeText(input.artist || '')}|${duration}`;
+  const source = input.source === 'tiktok' ? 'tiktok' : 'youtube';
+  return `${source}|${normalizeText(input.title)}|${normalizeText(input.artist || '')}|${duration}`;
 }
 
-async function searchYtDlp(input: ResolveInput): Promise<SearchEntry[]> {
+async function searchYtDlp(input: ResolveInput, prefix = 'ytsearch8'): Promise<SearchEntry[]> {
   const query = `${input.title} ${input.artist || ''}`.replace(/\s+/g, ' ').trim().slice(0, 240);
   const args = [
     '--no-playlist',
@@ -122,7 +127,7 @@ async function searchYtDlp(input: ResolveInput): Promise<SearchEntry[]> {
     '--no-progress',
     '--flat-playlist',
     '--dump-single-json',
-    `ytsearch8:${query}`,
+    `${prefix}:${query}`,
   ];
   if (config.cookiesPath) args.push('--cookies', config.cookiesPath);
   if (config.ytdlpJsRuntime) args.push('--js-runtimes', config.ytdlpJsRuntime);
@@ -136,7 +141,7 @@ async function searchYtDlp(input: ResolveInput): Promise<SearchEntry[]> {
     stdout = result.stdout;
   } catch {
     throw new AppError(
-      'Không tìm kiếm được video trên YouTube để nhận diện. Hãy kiểm tra kết nối mạng của máy chủ.',
+      'Không tìm kiếm được video để nhận diện. Hãy kiểm tra kết nối mạng của máy chủ.',
       502,
     );
   }
@@ -150,7 +155,20 @@ async function searchYtDlp(input: ResolveInput): Promise<SearchEntry[]> {
 }
 
 async function doResolve(input: ResolveInput): Promise<ResolvedVideo> {
-  const entries = await searchYtDlp(input);
+  const platform = input.source === 'tiktok' ? 'tiktok' : 'youtube';
+  let entries: SearchEntry[] = [];
+  if (platform === 'tiktok') {
+    try {
+      entries = await searchYtDlp(input, 'tiktoksearch8');
+    } catch {
+      entries = [];
+    }
+    if (!entries.length) {
+      entries = await searchYtDlp(input, 'ytsearch8');
+    }
+  } else {
+    entries = await searchYtDlp(input, 'ytsearch8');
+  }
   let best: ResolvedVideo | null = null;
 
   for (const entry of entries) {
@@ -166,9 +184,12 @@ async function doResolve(input: ResolveInput): Promise<ResolvedVideo> {
     if (hasArtist && channelSim < 0.35 && titleSim < 0.92) continue;
     if (scored.score < 0.6) continue;
 
+    const directUrl = (entry.webpage_url || entry.url || '').trim();
     const candidate: ResolvedVideo = {
       videoId: entry.id as string,
-      url: `https://www.youtube.com/watch?v=${entry.id}`,
+      url: /^https?:\/\//i.test(directUrl)
+        ? directUrl
+        : `https://www.youtube.com/watch?v=${entry.id}`,
       title: entry.title || input.title,
       channel,
       duration: Number(entry.duration) || Number(input.duration) || 0,
@@ -179,7 +200,7 @@ async function doResolve(input: ResolveInput): Promise<ResolvedVideo> {
 
   if (!best) {
     throw new AppError(
-      'Không tự nhận diện được video đang phát. Hãy bấm Chia sẻ trong YouTube → Lồng tiếng YouTube, hoặc mở app và dán link video.',
+      'Không tự nhận diện được video đang phát. Hãy bấm Chia sẻ → Lồng tiếng video, hoặc mở app và dán link video.',
       422,
     );
   }
@@ -194,7 +215,8 @@ export async function resolveVideo(input: ResolveInput): Promise<ResolvedVideo> 
   const rawDuration = Number(input.duration);
   const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
 
-  const key = cacheKey({ title, artist, duration });
+  const source = input.source === 'tiktok' ? 'tiktok' : 'youtube';
+  const key = cacheKey({ title, artist, duration, source });
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && now - hit.at < CACHE_TTL_MS) {
@@ -205,7 +227,7 @@ export async function resolveVideo(input: ResolveInput): Promise<ResolvedVideo> 
   const pending = inflight.get(key);
   if (pending) return pending;
 
-  const task = doResolve({ title, artist, duration })
+  const task = doResolve({ title, artist, duration, source })
     .then((value) => {
       cache.set(key, { value, at: Date.now() });
       while (cache.size > CACHE_MAX) {

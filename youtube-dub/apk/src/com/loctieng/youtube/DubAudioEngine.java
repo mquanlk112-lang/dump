@@ -48,7 +48,7 @@ final class DubAudioEngine {
 
     private static final long TICK_MS = 40;
     private static final long IDLE_TICK_MS = 150;
-    private static final double DRIFT_LIMIT_SEC = 0.12;
+    private static final double DRIFT_LIMIT_SEC = 0.07;
 
     private final Context context;
     private final AudioManager audioManager;
@@ -319,6 +319,7 @@ final class DubAudioEngine {
                 try {
                     PlaybackParams params = player.getPlaybackParams();
                     params.setSpeed(wantSpeed);
+                    params.setPitch(1.0f);
                     player.setPlaybackParams(params);
                     playerSpeed = wantSpeed;
                 } catch (Throwable ignored) {
@@ -330,7 +331,7 @@ final class DubAudioEngine {
 
         double cur = safePositionSec();
         double drift = cur - target;
-        boolean needSeek = pendingSeek || (Math.abs(drift) > DRIFT_LIMIT_SEC && now - lastSeekAt > 300);
+        boolean needSeek = pendingSeek || (Math.abs(drift) > DRIFT_LIMIT_SEC && now - lastSeekAt > 180);
         if (needSeek) {
             seekPlayer(target);
             pendingSeek = false;

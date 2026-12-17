@@ -81,25 +81,78 @@ export const config = {
   edgeTtsPath: (process.env.EDGE_TTS_PATH || 'edge-tts').trim(),
   edgeTtsTimeoutMs: Math.max(8, numberEnv('EDGE_TTS_TIMEOUT_SECONDS', 12)) * 1000,
   ttsFallbackEnabled: boolEnv('TTS_FALLBACK_ENABLED', true),
-  maxUploadMb: Math.max(1, numberEnv('MAX_UPLOAD_MB', 2048)),
+  maxUploadMb: Math.max(1, numberEnv('MAX_UPLOAD_MB', 8192)),
   trustProxy: boolEnv('TRUST_PROXY', false),
 } as const;
 
+export interface VoiceDef {
+  id: string;
+  label: string;
+  engine: 'edge' | 'google';
+  base: 'female' | 'male';
+  pitch?: number;
+}
+
+// female/male là hai giọng Edge-TTS gốc (tương thích cache cũ). Các giọng còn lại:
+// female-google dùng Google Translate TTS; các giọng *high/*low là biến thể cao độ
+// (pitch shift) của giọng gốc, tạo giọng nghe khác rõ rệt mà vẫn chuẩn tiếng Việt.
 export const VOICES = {
   female: {
     id: 'vi-VN-HoaiMyNeural',
     label: 'Nữ — HoaiMy',
+    engine: 'edge',
+    base: 'female',
   },
   male: {
     id: 'vi-VN-NamMinhNeural',
     label: 'Nam — NamMinh',
+    engine: 'edge',
+    base: 'male',
   },
-} as const;
+  'female-google': {
+    id: '',
+    label: 'Nữ — Google',
+    engine: 'google',
+    base: 'female',
+  },
+  'female-high': {
+    id: 'vi-VN-HoaiMyNeural',
+    label: 'Nữ cao — HoaiMy',
+    engine: 'edge',
+    base: 'female',
+    pitch: 1.18,
+  },
+  'female-low': {
+    id: 'vi-VN-HoaiMyNeural',
+    label: 'Nữ trầm — HoaiMy',
+    engine: 'edge',
+    base: 'female',
+    pitch: 0.88,
+  },
+  'male-high': {
+    id: 'vi-VN-NamMinhNeural',
+    label: 'Nam trẻ — NamMinh',
+    engine: 'edge',
+    base: 'male',
+    pitch: 1.16,
+  },
+  'male-low': {
+    id: 'vi-VN-NamMinhNeural',
+    label: 'Nam trầm — NamMinh',
+    engine: 'edge',
+    base: 'male',
+    pitch: 0.85,
+  },
+} satisfies Record<string, VoiceDef>;
 
 export type VoiceName = keyof typeof VOICES;
 
 export function isVoiceName(value: unknown): value is VoiceName {
-  return value === 'female' || value === 'male';
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(VOICES, value);
+}
+
+export function voiceDef(name: VoiceName): VoiceDef {
+  return VOICES[name] as VoiceDef;
 }
 
 export function normalizeRate(value: unknown): number {

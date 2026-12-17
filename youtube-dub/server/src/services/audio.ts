@@ -69,7 +69,7 @@ export async function normalizeAudio(input: string, output: string): Promise<voi
       '64k',
       output,
     ],
-    { timeoutMs: 45 * 60_000, maxBuffer: 8 * 1024 * 1024 },
+    { timeoutMs: 360 * 60_000, maxBuffer: 8 * 1024 * 1024 },
   );
 }
 
@@ -94,7 +94,7 @@ export async function splitAudio(input: string, outDir: string, seconds: number)
       'copy',
       path.join(outDir, 'chunk-%03d.mp3'),
     ],
-    { timeoutMs: 15 * 60_000, maxBuffer: 8 * 1024 * 1024 },
+    { timeoutMs: 360 * 60_000, maxBuffer: 8 * 1024 * 1024 },
   );
   const files = (await listFiles(outDir))
     .filter((file) => file.endsWith('.mp3'))

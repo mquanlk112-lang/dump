@@ -245,12 +245,13 @@ public final class DubApi {
                 obj.optBoolean("sttConfigured", groq));
     }
 
-    public Resolved resolve(String title, String artist, double durationSeconds) throws ApiException {
+    public Resolved resolve(String title, String artist, double durationSeconds, String source) throws ApiException {
         try {
             JSONObject body = new JSONObject();
             body.put("title", title == null ? "" : title);
             body.put("artist", artist == null ? "" : artist);
             body.put("duration", durationSeconds);
+            body.put("source", source == null ? "youtube" : source);
             JSONObject obj = request("POST", "/api/jobs/resolve", body, 90000);
             return new Resolved(str(obj, "videoId"), str(obj, "url"), str(obj, "title"),
                     str(obj, "channel"), obj.optDouble("duration", durationSeconds));

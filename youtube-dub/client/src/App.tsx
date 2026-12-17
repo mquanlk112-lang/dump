@@ -47,7 +47,7 @@ function JobHeader({ job }: { job: PublicJob }) {
   return (
     <div className="card job-header">
       <div className="job-title-row">
-        <h2>{job.title || 'Video YouTube'}</h2>
+        <h2>{job.title || 'Video'}</h2>
         <span className={`job-state job-state--${job.status}`}>{jobStateLabel(job.status)}</span>
       </div>
       <div className="chips">
@@ -102,7 +102,7 @@ function Intro() {
       <h2>Cách hoạt động</h2>
       <ol className="intro-steps">
         <li>
-          <strong>Dán link YouTube hoặc tải file lên.</strong> Video có phụ đề sẽ ưu tiên dùng
+          <strong>Dán link video (YouTube, TikTok…) hoặc tải file lên.</strong> Video có phụ đề sẽ ưu tiên dùng
           phụ đề gốc; không có phụ đề thì tải audio và nhận dạng bằng Groq Whisper hoặc Whisper
           cục bộ (miễn phí, không cần API key). Video tiếng Việt sẽ được báo và bỏ qua.
         </li>
@@ -266,8 +266,8 @@ export default function App() {
             ▶
           </div>
           <div>
-            <h1>Lồng tiếng YouTube</h1>
-            <p>Nghe video YouTube dài bằng tiếng Việt, giữ hình ảnh và âm thanh gốc.</p>
+            <h1>Lồng tiếng video</h1>
+            <p>YouTube, TikTok hay file tải lên — nghe tiếng Việt, giữ hình ảnh và âm thanh gốc.</p>
           </div>
         </div>
       </header>

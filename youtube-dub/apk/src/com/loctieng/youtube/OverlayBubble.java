@@ -28,11 +28,11 @@ public final class OverlayBubble {
         void onStopRequested();
     }
 
-    public static final int COLOR_GREEN = 0xFF16A34A;
-    public static final int COLOR_BLUE = 0xFF2563EB;
-    public static final int COLOR_AMBER = 0xFFD97706;
-    public static final int COLOR_RED = 0xFFDC2626;
-    public static final int COLOR_SLATE = 0xFF475569;
+    public static final int COLOR_GREEN = 0xFF3BA55C;
+    public static final int COLOR_BLUE = 0xFF5865F2;
+    public static final int COLOR_AMBER = 0xFFE8A33D;
+    public static final int COLOR_RED = 0xFFED4245;
+    public static final int COLOR_SLATE = 0xFF9AA1AD;
 
     private static final String PREFS = "dub_app";
     private static final String KEY_X = "bubble_x";
@@ -52,8 +52,7 @@ public final class OverlayBubble {
     private TextView titleView;
     private TextView statusView;
     private TextView metaView;
-    private TextView femaleBtn;
-    private TextView maleBtn;
+    private TextView voiceBtn;
     private TextView retryBtn;
     private TextView stopBtn;
 
@@ -94,8 +93,8 @@ public final class OverlayBubble {
         button.setTypeface(null, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(6), dp(8), dp(6), dp(8));
-        button.setTextColor(0xFFE2E8F0);
-        button.setBackground(rounded(0xFF1E293B, 9));
+        button.setTextColor(0xFFE9EBF0);
+        button.setBackground(rounded(0xFF23262D, 9));
         button.setClickable(true);
         button.setFocusable(true);
         return button;
@@ -149,7 +148,7 @@ public final class OverlayBubble {
         panelView.addView(statusView, statusParams);
 
         metaView = new TextView(context);
-        metaView.setTextColor(0xFF94A3B8);
+        metaView.setTextColor(0xFF9AA1AD);
         metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -163,21 +162,12 @@ public final class OverlayBubble {
         voiceRowParams.topMargin = dp(10);
         panelView.addView(voiceRow, voiceRowParams);
 
-        femaleBtn = makePanelButton("Giọng nữ");
-        femaleBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onVoiceSelected("female");
+        voiceBtn = makePanelButton("Đổi giọng đọc");
+        voiceBtn.setOnClickListener(v -> {
+            if (listener != null) listener.onVoiceSelected(DubService.nextVoice(currentVoice));
         });
-        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        fp.rightMargin = dp(4);
-        voiceRow.addView(femaleBtn, fp);
-
-        maleBtn = makePanelButton("Giọng nam");
-        maleBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onVoiceSelected("male");
-        });
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        mp.leftMargin = dp(4);
-        voiceRow.addView(maleBtn, mp);
+        voiceRow.addView(voiceBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actionRow = new LinearLayout(context);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -391,7 +381,7 @@ public final class OverlayBubble {
         currentTitle = title == null ? "" : title;
         currentStatus = status == null ? "" : status;
         currentMeta = meta == null ? "" : meta;
-        currentVoice = "male".equals(voice) ? "male" : "female";
+        currentVoice = DubService.normalizeVoice(voice);
         currentShowRetry = showRetry;
 
         if (titleView == null) return;
@@ -399,8 +389,9 @@ public final class OverlayBubble {
         statusView.setText(currentStatus);
         metaView.setText(currentMeta);
         metaView.setVisibility(currentMeta.isEmpty() ? View.GONE : View.VISIBLE);
-        styleVoiceButton(femaleBtn, "female".equals(currentVoice));
-        styleVoiceButton(maleBtn, "male".equals(currentVoice));
+        if (voiceBtn != null) {
+            voiceBtn.setText("Giọng: " + DubService.voiceLabelFor(currentVoice) + " — đổi");
+        }
         retryBtn.setVisibility(currentShowRetry ? View.VISIBLE : View.GONE);
         if (currentShowRetry) {
             LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) retryBtn.getLayoutParams();
@@ -424,14 +415,4 @@ public final class OverlayBubble {
         }
     }
 
-    private void styleVoiceButton(TextView button, boolean selected) {
-        if (button == null) return;
-        if (selected) {
-            button.setBackground(rounded(0xFF6D8BFF, 9));
-            button.setTextColor(Color.WHITE);
-        } else {
-            button.setBackground(rounded(0xFF1E293B, 9));
-            button.setTextColor(0xFFCBD5E1);
-        }
-    }
 }

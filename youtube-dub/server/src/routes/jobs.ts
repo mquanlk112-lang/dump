@@ -23,7 +23,7 @@ import { isAnalysisActive, resumeAnalysisIfNeeded, startAnalysisForInfo, startUp
 import { ensureProcessing } from '../core/processor';
 import { chunkFile, fullAudioFile, videoDir } from '../paths';
 import { buildSrt, detectOriginalLanguage, pickSubtitleTrack } from '../services/subtitles';
-import { getInfo, normalizeYouTubeUrl } from '../services/ytdlp';
+import { getInfo, normalizeVideoUrl } from '../services/ytdlp';
 import { resolveVideo } from '../services/resolve';
 import {
   concatMp3,
@@ -151,10 +151,10 @@ router.post(
   '/',
   wrap(async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-    const url = normalizeYouTubeUrl(rawUrl);
+    const url = normalizeVideoUrl(rawUrl);
     if (!url) {
       throw new AppError(
-        'Link YouTube không hợp lệ. Hãy dán link video YouTube (youtube.com/watch?v=... hoặc youtu.be/...).',
+        'Link video không hợp lệ. Hãy dán link YouTube, TikTok hoặc trang video được hỗ trợ khác.',
         400,
       );
     }
@@ -196,7 +196,7 @@ router.post(
           status: 'analyzing',
           message: 'Đang chuẩn bị phân tích video…',
           error: undefined,
-          title: info.title || 'Video YouTube',
+          title: info.title || 'Video',
           description: info.description || '',
           duration: info.duration,
           url,
@@ -218,14 +218,15 @@ router.post(
   }),
 );
 
-// Nhận diện video YouTube đang phát từ metadata (tiêu đề + kênh + thời lượng) cho bong bóng Android.
+// Nhận diện video đang phát từ metadata (tiêu đề + kênh/tác giả + thời lượng) cho bong bóng Android.
 router.post(
   '/resolve',
   wrap(async (req, res) => {
     const title = typeof req.body?.title === 'string' ? req.body.title : '';
     const artist = typeof req.body?.artist === 'string' ? req.body.artist : '';
     const duration = req.body?.duration === undefined ? undefined : Number(req.body.duration);
-    const resolved = await resolveVideo({ title, artist, duration });
+    const source = req.body?.source === 'tiktok' ? 'tiktok' : 'youtube';
+    const resolved = await resolveVideo({ title, artist, duration, source });
     res.json(resolved);
   }),
 );

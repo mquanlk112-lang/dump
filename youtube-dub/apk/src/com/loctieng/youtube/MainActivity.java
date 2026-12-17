@@ -25,6 +25,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -32,17 +33,19 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Màn hình cài đặt: máy chủ, quyền, giọng đọc, bật/tắt bong bóng + nhận link chia sẻ từ YouTube. */
 public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 1001;
-    private static final int BG = 0xFF0B0D12;
-    private static final int CARD = 0xFF121826;
-    private static final int TEXT = 0xFFEEF1F6;
-    private static final int MUTED = 0xFF9AA4B2;
-    private static final int ACCENT = 0xFF6D8BFF;
+    private static final int BG = 0xFF0F1115;
+    private static final int CARD = 0xFF171A21;
+    private static final int TEXT = 0xFFE9EBF0;
+    private static final int MUTED = 0xFF9AA1AD;
+    private static final int ACCENT = 0xFF5865F2;
 
     private SharedPreferences prefs;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -68,8 +71,7 @@ public class MainActivity extends Activity {
     private TextView btnListener;
     private TextView btnNotif;
     private LinearLayout notifRow;
-    private TextView btnFemale;
-    private TextView btnMale;
+    private final Map<String, TextView> voiceButtons = new HashMap<>();
     private TextView btnRate10;
     private TextView btnRate11;
     private TextView btnRate125;
@@ -99,7 +101,7 @@ public class MainActivity extends Activity {
             serverUrl = DubService.DEFAULT_SERVER_URL;
             prefs.edit().putString(DubService.KEY_SERVER, serverUrl).apply();
         }
-        voice = "male".equals(prefs.getString(DubService.KEY_VOICE, "female")) ? "male" : "female";
+        voice = DubService.normalizeVoice(prefs.getString(DubService.KEY_VOICE, "female"));
         rate = DubService.normalizeRate(prefs.getFloat(DubService.KEY_RATE, 1.0f));
 
         buildUi();
@@ -122,6 +124,7 @@ public class MainActivity extends Activity {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radiusDp));
+        if (color == CARD) drawable.setStroke(dp(1), 0xFF262A31);
         return drawable;
     }
 
@@ -202,7 +205,7 @@ public class MainActivity extends Activity {
         tvServerCheck.setLineSpacing(dp(2), 1f);
         serverCard.addView(tvServerCheck, matchParams(3));
         LinearLayout serverRow = row();
-        TextView btnServer = makeButton("Đổi máy chủ", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnServer = makeButton("Đổi máy chủ", 0xFF23262D, 0xFFE9EBF0);
         btnServer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -210,7 +213,7 @@ public class MainActivity extends Activity {
             }
         });
         serverRow.addView(btnServer);
-        TextView btnCheck = makeButton("Kiểm tra kết nối", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnCheck = makeButton("Kiểm tra kết nối", 0xFF23262D, 0xFFE9EBF0);
         LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         checkLp.leftMargin = dp(8);
@@ -230,10 +233,10 @@ public class MainActivity extends Activity {
         LinearLayout overlayTexts = new LinearLayout(this);
         overlayTexts.setOrientation(LinearLayout.VERTICAL);
         overlayTexts.addView(tv("Hiển thị bong bóng trên ứng dụng khác", 13f, TEXT, false));
-        tvOverlayState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        tvOverlayState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
         overlayTexts.addView(tvOverlayState, matchParams(2));
         overlayRow.addView(overlayTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnOverlay = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnOverlay = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
         btnOverlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -247,10 +250,10 @@ public class MainActivity extends Activity {
         LinearLayout listenerTexts = new LinearLayout(this);
         listenerTexts.setOrientation(LinearLayout.VERTICAL);
         listenerTexts.addView(tv("Truy cập thông báo (đọc video YouTube đang phát)", 13f, TEXT, false));
-        tvListenerState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        tvListenerState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
         listenerTexts.addView(tvListenerState, matchParams(2));
         listenerRow.addView(listenerTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnListener = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnListener = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
         btnListener.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -267,10 +270,10 @@ public class MainActivity extends Activity {
         LinearLayout notifTexts = new LinearLayout(this);
         notifTexts.setOrientation(LinearLayout.VERTICAL);
         notifTexts.addView(tv("Cho phép gửi thông báo (chạy nền)", 13f, TEXT, false));
-        tvNotifState = tv("Chưa bật", 11.5f, 0xFFFBBF24, false);
+        tvNotifState = tv("Chưa bật", 11.5f, 0xFFF0B232, false);
         notifTexts.addView(tvNotifState, matchParams(2));
         notifRow.addView(notifTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnNotif = makeButton("Bật", 0xFF1E293B, 0xFFC7D2FE);
+        btnNotif = makeButton("Bật", 0xFF23262D, 0xFFE9EBF0);
         btnNotif.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -284,34 +287,31 @@ public class MainActivity extends Activity {
         // ------ Giọng đọc ------
         LinearLayout voiceCard = makeCard(root, "GIỌNG ĐỌC");
         LinearLayout voiceRow = row();
-        btnFemale = makeButton("Giọng nữ — HoaiMy", 0xFF1E293B, 0xFFCBD5E1);
-        btnFemale.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectVoice("female");
-            }
-        });
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        flp.rightMargin = dp(4);
-        voiceRow.addView(btnFemale, flp);
-        btnMale = makeButton("Giọng nam — NamMinh", 0xFF1E293B, 0xFFCBD5E1);
-        btnMale.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectVoice("male");
-            }
-        });
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp.leftMargin = dp(4);
-        voiceRow.addView(btnMale, mlp);
-        voiceCard.addView(voiceRow, matchParams(10));
+        for (final String voiceId : DubService.VOICE_IDS) {
+            TextView chip = makeButton(DubService.voiceLabelFor(voiceId), 0xFF23262D, 0xFFC9CED6);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectVoice(voiceId);
+                }
+            });
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            vlp.rightMargin = dp(6);
+            voiceRow.addView(chip, vlp);
+            voiceButtons.put(voiceId, chip);
+        }
+        HorizontalScrollView voiceScroll = new HorizontalScrollView(this);
+        voiceScroll.setHorizontalScrollBarEnabled(false);
+        voiceScroll.addView(voiceRow);
+        voiceCard.addView(voiceScroll, matchParams(10));
 
         TextView rateLabel = tv("Tốc độ đọc", 12f, MUTED, false);
         voiceCard.addView(rateLabel, matchParams(12));
         LinearLayout rateRow = row();
-        btnRate10 = makeButton("1.0x", 0xFF1E293B, 0xFFCBD5E1);
-        btnRate11 = makeButton("1.1x", 0xFF1E293B, 0xFFCBD5E1);
-        btnRate125 = makeButton("1.25x", 0xFF1E293B, 0xFFCBD5E1);
+        btnRate10 = makeButton("1.0x", 0xFF23262D, 0xFFC9CED6);
+        btnRate11 = makeButton("1.1x", 0xFF23262D, 0xFFC9CED6);
+        btnRate125 = makeButton("1.25x", 0xFF23262D, 0xFFC9CED6);
         View.OnClickListener rateClick = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -358,7 +358,7 @@ public class MainActivity extends Activity {
         controlCard.addView(tvServiceDetail, matchParams(3));
 
         LinearLayout toolsRow = row();
-        TextView btnPaste = makeButton("Dán link", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnPaste = makeButton("Dán link", 0xFF23262D, 0xFFE9EBF0);
         btnPaste.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -368,7 +368,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         plp.rightMargin = dp(4);
         toolsRow.addView(btnPaste, plp);
-        TextView btnYt = makeButton("Mở YouTube", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnYt = makeButton("Mở YouTube", 0xFF23262D, 0xFFE9EBF0);
         btnYt.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -379,7 +379,7 @@ public class MainActivity extends Activity {
         ylp.leftMargin = dp(4);
         ylp.rightMargin = dp(4);
         toolsRow.addView(btnYt, ylp);
-        TextView btnWeb = makeButton("Mở web", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnWeb = makeButton("Mở web", 0xFF23262D, 0xFFE9EBF0);
         btnWeb.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -391,7 +391,7 @@ public class MainActivity extends Activity {
         toolsRow.addView(btnWeb, wlp);
         controlCard.addView(toolsRow, matchParams(12));
 
-        TextView btnTestTone = makeButton("Nghe thử loa", 0xFF1E2638, 0xFFC7D2FE);
+        TextView btnTestTone = makeButton("Nghe thử loa", 0xFF23262D, 0xFFE9EBF0);
         btnTestTone.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -885,11 +885,11 @@ public class MainActivity extends Activity {
         tvServer.setText(serverUrl.isEmpty() ? "Chưa cấu hình" : serverUrl);
         tvServerCheck.setText(serverCheckState);
         if (serverCheckOk) {
-            tvServerCheck.setTextColor(0xFF4ADE80);
+            tvServerCheck.setTextColor(0xFF6FD598);
         } else if (checkingServer) {
             tvServerCheck.setTextColor(MUTED);
         } else if (serverUrl.isEmpty()) {
-            tvServerCheck.setTextColor(0xFFFBBF24);
+            tvServerCheck.setTextColor(0xFFF0B232);
         } else {
             tvServerCheck.setTextColor(0xFFFCA5A5);
         }
@@ -957,7 +957,7 @@ public class MainActivity extends Activity {
     // ------------------------- Giọng đọc / trạng thái -------------------------
 
     private void selectVoice(String newVoice) {
-        String v = "male".equals(newVoice) ? "male" : "female";
+        String v = DubService.normalizeVoice(newVoice);
         if (v.equals(voice)) {
             refreshDynamic();
             return;
@@ -997,14 +997,15 @@ public class MainActivity extends Activity {
             button.setBackground(rounded(ACCENT, 10));
             button.setTextColor(Color.WHITE);
         } else {
-            button.setBackground(rounded(0xFF1E293B, 10));
-            button.setTextColor(0xFFCBD5E1);
+            button.setBackground(rounded(0xFF23262D, 10));
+            button.setTextColor(0xFFC9CED6);
         }
     }
 
     private void updateVoiceRateStyles() {
-        styleChoice(btnFemale, "female".equals(voice));
-        styleChoice(btnMale, "male".equals(voice));
+        for (Map.Entry<String, TextView> entry : voiceButtons.entrySet()) {
+            styleChoice(entry.getValue(), entry.getKey().equals(voice));
+        }
         styleChoice(btnRate10, Math.abs(rate - 1.0) < 0.001);
         styleChoice(btnRate11, Math.abs(rate - 1.1) < 0.001);
         styleChoice(btnRate125, Math.abs(rate - 1.25) < 0.001);
@@ -1013,7 +1014,7 @@ public class MainActivity extends Activity {
     private void setPermissionState(TextView stateView, TextView button, boolean on, String onLabel) {
         if (stateView == null) return;
         stateView.setText(on ? "Đã bật" : "Chưa bật");
-        stateView.setTextColor(on ? 0xFF4ADE80 : 0xFFFBBF24);
+        stateView.setTextColor(on ? 0xFF6FD598 : 0xFFF0B232);
         if (button != null) button.setText(on ? onLabel : "Bật");
     }
 

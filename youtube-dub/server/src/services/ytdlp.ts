@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config';
@@ -19,6 +20,8 @@ export interface YtdlpInfo {
   _type?: string;
   entries?: unknown[];
   webpage_url?: string;
+  extractor?: string;
+  extractor_key?: string;
 }
 
 function baseArgs(): string[] {
@@ -36,26 +39,27 @@ function baseArgs(): string[] {
   return args;
 }
 
-export function normalizeYouTubeUrl(input: string): string | null {
+export function normalizeVideoUrl(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const url = new URL(candidate);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    const host = url.hostname.toLowerCase().replace(/^www\./, '');
-    const allowed = new Set([
-      'youtube.com',
-      'm.youtube.com',
-      'music.youtube.com',
-      'youtu.be',
-      'youtube-nocookie.com',
-    ]);
-    if (!allowed.has(host)) return null;
+    if (!url.hostname) return null;
     return url.toString();
   } catch {
     return null;
   }
+}
+
+/** Tên cũ giữ lại cho tương thích; link được chấp nhận là mọi URL video http(s) yt-dlp hỗ trợ. */
+export function normalizeYouTubeUrl(input: string): string | null {
+  return normalizeVideoUrl(input);
+}
+
+function sanitizeIdPart(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '');
 }
 
 export async function getInfo(url: string): Promise<YtdlpInfo> {
@@ -91,16 +95,32 @@ export async function getInfo(url: string): Promise<YtdlpInfo> {
   if (info.is_live || info.live_status === 'is_live' || info.live_status === 'is_upcoming') {
     throw new AppError('Video đang phát trực tiếp hoặc sắp phát, chưa hỗ trợ lồng tiếng.', 400);
   }
-  if (!info.id || !/^[A-Za-z0-9_-]{1,80}$/.test(info.id)) {
-    throw new AppError('Không xác định được ID video YouTube.', 422);
+  const rawId = (info.id || '').trim();
+  const webpage = info.webpage_url || url;
+  const isYouTube =
+    info.extractor_key === 'Youtube' ||
+    (/^[A-Za-z0-9_-]{11}$/.test(rawId) && /youtube\.(com|be)|youtu\.be/.test(webpage));
+  let internalId: string;
+  if (isYouTube && /^[A-Za-z0-9_-]{1,80}$/.test(rawId)) {
+    internalId = rawId;
+  } else {
+    const extractor = sanitizeIdPart((info.extractor_key || info.extractor || 'ext').toLowerCase()) || 'ext';
+    const rid =
+      sanitizeIdPart(rawId) ||
+      crypto.createHash('sha1').update(url).digest('hex').slice(0, 20);
+    internalId = `${extractor}-${rid}`.slice(0, 80);
   }
+  if (!internalId) {
+    throw new AppError('Không xác định được video từ link này.', 422);
+  }
+  info.id = internalId;
   const duration = Number(info.duration);
   if (!Number.isFinite(duration) || duration <= 0) {
     throw new AppError('Video không có thời lượng hợp lệ nên chưa thể lồng tiếng.', 422);
   }
 
   info.duration = duration;
-  info.title = info.title || 'Video YouTube';
+  info.title = info.title || 'Video';
   info.description = info.description || '';
   return info;
 }
@@ -161,7 +181,7 @@ export async function downloadAudio(url: string, destDir: string): Promise<strin
       console.warn(`[yt-dlp] tải audio lỗi: ${error.message}`);
     }
     throw new AppError(
-      'Không tải được audio từ YouTube. Video có thể bị chặn hoặc cần cookies; hãy thử tải file lên thay thế.',
+      'Không tải được audio từ link video. Video có thể bị chặn hoặc cần cookies; hãy thử tải file lên thay thế.',
       422,
     );
   }

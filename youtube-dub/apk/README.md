@@ -1,6 +1,6 @@
 # APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` (bản 2.1.3) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
+`youtube-dub.apk` (bản 2.2.0) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (7 giọng: HoaiMy, NamMinh, Google và các biến thể cao/trầm), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
 
 APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0.1:3000`; có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**. Nếu đang lưu link tunnel công khai (localhost.run, trycloudflare, ngrok…) đã hết hạn nhưng server cục bộ vẫn sống, app tự chuyển về `127.0.0.1:3000` và làm lại tác vụ hiện tại.
 
@@ -29,7 +29,7 @@ APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0
 - **Nhận diện video**: `DubService` là foreground service (`mediaPlayback`) chạy nền, dùng `NotificationListenerService` + `MediaSessionManager.getActiveSessions()` để đọc metadata và trạng thái phát của YouTube (`com.google.android.youtube`).
 - Server có endpoint `POST /api/jobs/resolve` (`{ title, artist, duration }`) chạy `yt-dlp ytsearch8:` và chấm điểm theo tiêu đề/kênh/thời lượng để tìm đúng video. Kết quả được cache trong bộ nhớ 24 giờ.
 - Nếu không tự nhận diện được (video riêng tư, tên trùng, YouTube không gửi metadata…):
-  - Trong YouTube bấm **Chia sẻ → Lồng tiếng YouTube** (nhận link qua `ACTION_SEND`), hoặc
+  - Trong YouTube/TikTok bấm **Chia sẻ → Lồng tiếng video** (nhận link qua `ACTION_SEND` — dùng được với mọi link nền tảng yt-dlp hỗ trợ như TikTok, YouTube, Dailymotion…), hoặc
   - Mở app bấm **Dán link** và dán link video.
 - **Phát & đồng bộ**: `DubAudioEngine` phát file MP3 từng khối đã tải về bằng `MediaPlayer` trên luồng media (`USAGE_MEDIA`, `CONTENT_TYPE_SPEECH`). Khi đang đọc, app xin audio focus `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` để YouTube tự hạ âm lượng gốc (duck) mà không sửa trực tiếp âm lượng hệ thống; khi YouTube pause/hết đoạn thì nhả focus. Vòng lặp 40ms ước lượng vị trí video từ `PlaybackState` (`position + elapsed × speed`), tự sửa lệch > 120ms và bám tốc độ phát của YouTube.
 - **Tải trước**: audio khối hiện tại + 2 khối kế tiếp được tải về `cacheDir/dub/<jobId>/chunk_N.mp3`; khối đang xem được ưu tiên qua `/priority`; khối lỗi được thử lại tự động.

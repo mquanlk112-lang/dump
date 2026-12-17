@@ -3,6 +3,11 @@ import type { ChunkStatus, SourceType, Voice } from './types';
 export const VOICE_LABELS: Record<Voice, string> = {
   female: 'Nữ — HoaiMy',
   male: 'Nam — NamMinh',
+  'female-google': 'Nữ — Google',
+  'female-high': 'Nữ cao — HoaiMy',
+  'female-low': 'Nữ trầm — HoaiMy',
+  'male-high': 'Nam trẻ — NamMinh',
+  'male-low': 'Nam trầm — NamMinh',
 };
 
 const LANGUAGE_LABELS: Record<string, string> = {

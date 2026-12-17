@@ -9,9 +9,9 @@ Web app lồng tiếng video YouTube (kể cả video dài hơn 1 giờ) sang ti
 - **Video dài** được chia khối timeline ~5 phút: khối đầu phát được ngay khi xong, các khối sau xử lý tiếp ở nền; tua tới khối chưa xong sẽ được ưu tiên; có retry/backoff khi bị giới hạn tốc độ.
 - **Trình phát** nhúng YouTube IFrame API, đồng bộ play/pause/tua/tốc độ với tiếng lồng, tự sửa lệch tiếng, tải trước khối kế tiếp, chỉnh âm lượng video gốc (mặc định 15%), chế độ iOS dùng điều khiển gốc của YouTube.
 - **Tải về** MP3 lồng tiếng đầy đủ và phụ đề SRT khi mọi khối đã xong.
-- **Phương án dự phòng**: tải file audio/video lên khi link YouTube bị chặn/riêng tư.
+- **Phương án dự phòng**: tải file audio/video lên khi link video bị chặn/riêng tư.
 - **Cache** theo video + giọng/tốc độ, có thể khôi phục sau khi khởi động lại và tự xoá sau `CACHE_TTL_DAYS` ngày. Không dùng database.
-- **App Android bong bóng nổi** (`apk/`): khi xem YouTube trên điện thoại, bong bóng tự nhận video đang phát qua MediaSession, gọi server dịch và đọc tiếng Việt khớp timeline, tự hạ âm lượng gốc (duck) khi đang đọc. Không phải WebView wrapper.
+- **App Android bong bóng nổi** (`apk/`): khi xem YouTube/TikTok trên điện thoại, bong bóng tự nhận video đang phát qua MediaSession (hoặc qua Chia sẻ → Lồng tiếng video / dán link bất kỳ nền tảng nào yt-dlp hỗ trợ), gọi server dịch và đọc tiếng Việt bằng 1 trong 7 giọng khớp timeline, tự hạ âm lượng gốc (duck) khi đang đọc. Hỗ trợ video không giới hạn thời lượng thực tế (tải lên tối đa 8 GB mặc định). Không phải WebView wrapper.
 
 ## Công nghệ
 
@@ -90,7 +90,7 @@ pnpm typecheck
 | `EDGE_TTS_TIMEOUT_SECONDS` | `12` | Thời gian tối đa cho 1 đoạn `edge-tts` (giây); quá thời gian sẽ tự chuyển sang Google TTS dự phòng |
 | `TTS_FALLBACK_ENABLED` | `true` | Tự chuyển sang Google TTS miễn phí khi Edge-TTS bị giới hạn/ngắt kết nối |
 | `COOKIES_PATH` | — | Tuỳ chọn: file `cookies.txt` cho video giới hạn đăng nhập |
-| `MAX_UPLOAD_MB` | `2048` | Giới hạn dung lượng file tải lên |
+| `MAX_UPLOAD_MB` | `8192` | Giới hạn dung lượng file tải lên (MB) |
 | `TRUST_PROXY` | `false` | Đặt `true` khi chạy sau reverse proxy |
 
 ## Docker

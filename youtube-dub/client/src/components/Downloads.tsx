@@ -1,5 +1,6 @@
 import { fullAudioUrl, srtUrl } from '../api';
 import type { PublicJob } from '../types';
+import { VOICE_LABELS } from '../utils';
 
 interface Props {
   job: PublicJob;
@@ -41,7 +42,7 @@ export default function Downloads({ job }: Props) {
       </div>
       <p className="download-meta">
         {job.progress.done}/{job.progress.total} khối đã xong · Giọng{' '}
-        {job.voice === 'female' ? 'Nữ HoaiMy' : 'Nam NamMinh'} · Tốc độ đọc{' '}
+        {VOICE_LABELS[job.voice] ?? job.voice} · Tốc độ đọc{' '}
         {job.rate.toFixed(1)}x
       </p>
     </section>

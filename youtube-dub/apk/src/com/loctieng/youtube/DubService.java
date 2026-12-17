@@ -58,7 +58,12 @@ public class DubService extends Service implements OverlayBubble.Listener {
     public static final String KEY_SERVICE_STATUS = "service_status";
     public static final String KEY_SERVICE_TITLE = "service_title";
 
-    private static final String YT_PACKAGE = "com.google.android.youtube";
+    // Các app video có MediaSession mà bong bóng theo dõi được: YouTube và TikTok (cùng biến thể).
+    private static final Set<String> SUPPORTED_PACKAGES = new HashSet<>(java.util.Arrays.asList(
+            "com.google.android.youtube",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.facebook.katana"));
     private static final String CHANNEL_ID = "dub_bubble_channel";
     private static final int NOTIF_ID = 4211;
 
@@ -118,6 +123,44 @@ public class DubService extends Service implements OverlayBubble.Listener {
                 || u.contains(".tunnel.pyjam.as");
     }
 
+    public static final String[] VOICE_IDS = {
+            "female", "male", "female-google", "female-high", "female-low", "male-high", "male-low"
+    };
+    public static final String[] VOICE_LABELS = {
+            "Nữ — HoaiMy", "Nam — NamMinh", "Nữ — Google",
+            "Nữ cao — HoaiMy", "Nữ trầm — HoaiMy", "Nam trẻ — NamMinh", "Nam trầm — NamMinh"
+    };
+
+    public static String normalizeVoice(String value) {
+        if (value != null) {
+            for (String id : VOICE_IDS) {
+                if (id.equals(value)) return id;
+            }
+        }
+        return "female";
+    }
+
+    public static String voiceLabelFor(String voiceId) {
+        String id = normalizeVoice(voiceId);
+        for (int i = 0; i < VOICE_IDS.length; i++) {
+            if (VOICE_IDS[i].equals(id)) return VOICE_LABELS[i];
+        }
+        return VOICE_LABELS[0];
+    }
+
+    public static String nextVoice(String voiceId) {
+        String id = normalizeVoice(voiceId);
+        for (int i = 0; i < VOICE_IDS.length; i++) {
+            if (VOICE_IDS[i].equals(id)) return VOICE_IDS[(i + 1) % VOICE_IDS.length];
+        }
+        return VOICE_IDS[0];
+    }
+
+    private static String resolveSourceForPackage(String pkg) {
+        if (pkg != null && (pkg.contains("musically") || pkg.contains("trill"))) return "tiktok";
+        return "youtube";
+    }
+
     public static double normalizeRate(double value) {
         if (Double.isNaN(value) || Double.isInfinite(value)) return 1.0;
         double clamped = Math.max(0.7, Math.min(1.5, value));
@@ -144,6 +187,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
 
     // Phiên YouTube
     private MediaController ytController;
+    private String activePackage = "";
     private MediaController.Callback ytCallback;
     private boolean controllerDead = false;
     private boolean permissionLost = false;
@@ -228,7 +272,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
             serverUrl = DEFAULT_SERVER_URL;
             prefs.edit().putString(KEY_SERVER, serverUrl).apply();
         }
-        voice = "male".equals(prefs.getString(KEY_VOICE, "female")) ? "male" : "female";
+        voice = normalizeVoice(prefs.getString(KEY_VOICE, "female"));
         rate = normalizeRate(prefs.getFloat(KEY_RATE, 1.0f));
         api = serverUrl.isEmpty() ? null : new DubApi(serverUrl);
 
@@ -388,7 +432,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
                 monitorOnce();
             } catch (Throwable ignored) {
             }
-            if (!destroyed) mainHandler.postDelayed(this, 700);
+            if (!destroyed) mainHandler.postDelayed(this, 300);
         }
     };
 
@@ -418,7 +462,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
         if (sessions != null) {
             for (MediaController c : sessions) {
                 try {
-                    if (!YT_PACKAGE.equals(c.getPackageName())) continue;
+                    if (!SUPPORTED_PACKAGES.contains(c.getPackageName())) continue;
                     int score = 1;
                     PlaybackState st = c.getPlaybackState();
                     if (st != null) {
@@ -449,6 +493,11 @@ public class DubService extends Service implements OverlayBubble.Listener {
             return;
         }
         sessionMissingSince = 0;
+        try {
+            String pkg = best.getPackageName();
+            if (pkg != null) activePackage = pkg;
+        } catch (Exception ignored) {
+        }
         if (ytController == null || controllerDead) {
             adoptController(best);
             return;
@@ -504,6 +553,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     }
 
     private void releaseController() {
+        activePackage = "";
         samplePosMs = -1;
         sampleFirstSeenMono = 0;
         sampleState = -1;
@@ -855,17 +905,18 @@ public class DubService extends Service implements OverlayBubble.Listener {
         final String sig = activeSignature;
         final double dur = activeDurationSec;
         final DubApi client = api;
+        final String source = resolveSourceForPackage(activePackage);
         io.execute(new Runnable() {
             @Override
             public void run() {
                 try {
-                    final DubApi.Resolved resolved = client.resolve(title, artist, dur);
+                    final DubApi.Resolved resolved = client.resolve(title, artist, dur, source);
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
                             if (destroyed || myEpoch != epoch) return;
                             if (resolved.url == null || resolved.url.isEmpty()) {
-                                failWith("Không tự nhận diện được video đang phát. Hãy bấm Chia sẻ trong YouTube → Lồng tiếng YouTube hoặc dán link trong app.");
+                                failWith("Không tự nhận diện được video đang phát. Hãy bấm Chia sẻ → Lồng tiếng video hoặc dán link trong app.");
                                 return;
                             }
                             if (!base.isEmpty() && !sig.isEmpty()) signatureToUrl.put(sig, resolved.url);
@@ -1103,7 +1154,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     // ------------------------- Đổi giọng / thử lại / dừng -------------------------
 
     private void changeVoice(String newVoice, float newRate) {
-        String v = "male".equals(newVoice) ? "male" : "female";
+        String v = normalizeVoice(newVoice);
         double r = normalizeRate(newRate);
         boolean sameConfig = v.equals(voice) && Math.abs(r - rate) < 0.001;
         voice = v;
@@ -1414,7 +1465,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     }
 
     private String voiceLabel() {
-        return "male".equals(voice) ? "Giọng nam" : "Giọng nữ";
+        return voiceLabelFor(voice);
     }
 
     private String metaLine(DubApi.Job job) {

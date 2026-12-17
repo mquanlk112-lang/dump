@@ -37,7 +37,7 @@ export default function SearchBar({
     event.preventDefault();
     const value = url.trim();
     if (!value) {
-      setLocalError('Hãy dán link video YouTube trước khi bấm Dịch.');
+      setLocalError('Hãy dán link video trước khi bấm Dịch.');
       return;
     }
     setLocalError(null);
@@ -53,14 +53,14 @@ export default function SearchBar({
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
-          placeholder="Dán link YouTube, ví dụ: https://www.youtube.com/watch?v=..."
+          placeholder="Dán link YouTube, TikTok hoặc trang video khác…"
           value={url}
           disabled={isBusy}
           onChange={(event) => {
             setUrl(event.target.value);
             if (localError) setLocalError(null);
           }}
-          aria-label="Link video YouTube"
+          aria-label="Link video"
         />
         <button className="btn btn-primary btn-dub" type="submit" disabled={isBusy}>
           {busy === 'url' ? 'Đang kiểm tra…' : 'Dịch'}

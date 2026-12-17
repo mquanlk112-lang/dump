@@ -1,4 +1,4 @@
-import { config, type VoiceName } from '../config';
+import { config, isVoiceName, type VoiceName } from '../config';
 import type {
   AnalysisMeta,
   ChunkState,
@@ -56,8 +56,9 @@ export function buildChunks(
 }
 
 export function parseVoiceKey(voiceKey: string): { voice: VoiceName; rate: number } | null {
-  const match = /^(female|male)-r(\d{2,4})$/.exec(voiceKey);
+  const match = /^([a-z][a-z-]*)-r(\d{2,4})$/.exec(voiceKey);
   if (!match) return null;
+  if (!isVoiceName(match[1])) return null;
   const voice = match[1] as VoiceName;
   const rate = Number(match[2]) / 100;
   if (!Number.isFinite(rate) || rate < 0.5 || rate > 2) return null;

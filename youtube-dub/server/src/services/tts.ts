@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { config, VOICES, type VoiceName } from '../config';
+import { config, voiceDef, type VoiceName } from '../config';
 import type { Segment } from '../types';
 import { AppError, ExternalError, errorMessage, truncate } from '../utils/errors';
 import { ensureDir, fileSize } from '../utils/fs';
@@ -179,7 +179,7 @@ async function synthesizeEdgeText(
   rateArg: string,
   output: string,
 ): Promise<void> {
-  const voiceInfo = VOICES[voice];
+  const voiceInfo = voiceDef(voice);
   const maxRetries = config.ttsFallbackEnabled ? Math.min(config.retryMax, 1) : config.retryMax;
   let lastError: unknown;
 
@@ -226,6 +226,47 @@ async function synthesizeEdgeText(
   throw lastError;
 }
 
+
+let rubberbandAvailable: boolean | null = null;
+
+async function hasRubberband(): Promise<boolean> {
+  if (rubberbandAvailable !== null) return rubberbandAvailable;
+  try {
+    const { stdout } = await run(config.ffmpegPath, ['-hide_banner', '-filters'], {
+      timeoutMs: 15_000,
+      maxBuffer: 1024 * 1024,
+    });
+    rubberbandAvailable = /\brubberband\b/.test(stdout);
+  } catch {
+    rubberbandAvailable = false;
+  }
+  return rubberbandAvailable;
+}
+
+/** Đổi cao độ giọng đọc (pitch) để tạo biến thể giọng nghe khác, giữ nguyên tốc độ. */
+async function pitchShiftFile(input: string, output: string, pitch: number): Promise<void> {
+  const staged = `${output}.pitch.tmp.mp3`;
+  try {
+    const filter = (await hasRubberband())
+      ? `rubberband=pitch=${pitch.toFixed(3)}`
+      : `asetrate=44100*${pitch.toFixed(3)},atempo=${(1 / pitch).toFixed(4)},aresample=44100`;
+    await run(
+      config.ffmpegPath,
+      [
+        '-y', '-i', input,
+        '-filter:a', filter,
+        '-c:a', 'libmp3lame', '-b:a', '64k', '-ar', '44100', '-ac', '1',
+        staged,
+      ],
+      { timeoutMs: 180_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    await fs.rename(staged, output);
+  } catch (error) {
+    await fs.rm(staged, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function synthesizeSegment(
   segment: Segment,
   voice: VoiceName,
@@ -239,6 +280,23 @@ export async function synthesizeSegment(
   const final = path.join(outputDir, `${segment.id}.mp3`);
   if ((await fileSize(final)) > 500) return final;
 
+  const def = voiceDef(voice);
+  const pitch = def.pitch ?? 1;
+  const finalize = async (tmp: string): Promise<string> => {
+    if (Math.abs(pitch - 1) <= 0.01) {
+      await fs.rename(tmp, final);
+      return final;
+    }
+    try {
+      await pitchShiftFile(tmp, final, pitch);
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+    } catch (error) {
+      console.warn(`[tts] đổi cao độ giọng ${voice} lỗi, dùng giọng gốc: ${errorMessage(error)}`);
+      await fs.rename(tmp, final);
+    }
+    return final;
+  };
+
   const percent = Math.round((rate - 1) * 100);
   const rateArg = `${percent >= 0 ? '+' : ''}${percent}%`;
   const stamp = `${process.pid}.${Date.now()}`;
@@ -246,16 +304,15 @@ export async function synthesizeSegment(
   const googleTmp = path.join(outputDir, `${segment.id}.${stamp}.google.tmp.mp3`);
 
   let edgeError: unknown = null;
-  const edgeAllowed = Date.now() >= edgeCooldownUntil;
+  const edgeAllowed = def.engine === 'edge' && Date.now() >= edgeCooldownUntil;
 
   if (edgeAllowed) {
     try {
       await synthesizeEdgeText(segment, voice, text, rateArg, edgeTmp);
-      await fs.rename(edgeTmp, final);
       edgeFailureStreak = 0;
       edgeCooldownUntil = 0;
       edgeCooldownMs = EDGE_COOLDOWN_MIN_MS;
-      return final;
+      return finalize(edgeTmp);
     } catch (error) {
       await fs.rm(edgeTmp, { force: true }).catch(() => undefined);
       if (error instanceof EdgeSkippedError) {
@@ -288,8 +345,7 @@ export async function synthesizeSegment(
 
   try {
     await synthesizeGoogleText(text, rate, googleTmp);
-    await fs.rename(googleTmp, final);
-    return final;
+    return finalize(googleTmp);
   } catch (fallbackError) {
     await fs.rm(googleTmp, { force: true }).catch(() => undefined);
     console.error(

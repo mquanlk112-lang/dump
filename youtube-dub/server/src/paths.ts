@@ -6,7 +6,7 @@ export function isSafeVideoId(value: string): boolean {
 }
 
 export function isSafeVoiceKey(value: string): boolean {
-  return /^(female|male)-r\d{2,4}$/.test(value);
+  return /^[a-z][a-z-]*-r\d{2,4}$/.test(value);
 }
 
 export function voiceKeyFor(voice: string, rate: number): string {
