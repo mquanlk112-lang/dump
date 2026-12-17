@@ -7,6 +7,7 @@ import { withVideoLock } from '../utils/retry';
 import {
   chunkFile,
   decodeJobId,
+  encodeJobId,
   fullAudioFile,
   isSafeVideoId,
   segmentsDir,
@@ -107,12 +108,20 @@ class JobProcessor {
     } catch (error) {
       console.warn(`[dub] không căn được mốc khối: ${errorMessage(error)}`);
     }
+    let consecutiveFailures = 0;
     while (true) {
       this.kicked = false;
       const index = this.pickNext();
       if (index === null) break;
       const ok = await this.processChunk(index);
-      if (!ok) break;
+      if (!ok) {
+        // Một khối lỗi không nên chặn toàn bộ các khối phía sau; người dùng vẫn
+        // xem được phần còn lại và có thể bấm thử lại riêng khối lỗi.
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2) break;
+        continue;
+      }
+      consecutiveFailures = 0;
     }
   }
 
@@ -192,16 +201,22 @@ class JobProcessor {
       const source = await loadSource(this.videoId);
       if (!source) throw new AppError('Không tìm thấy nguồn video trong cache.', 409);
 
-      const targets: Segment[] = source.segments.filter(
-        (segment) => segmentIds.has(segment.id) && (segment.translation || '').trim(),
-      );
+      const targets: Segment[] = source.segments
+        .filter((segment) => segmentIds.has(segment.id) && (segment.translation || '').trim())
+        .sort((a, b) => a.start - b.start);
 
       const outDir = segmentsDir(this.videoId, this.voiceKey);
       await ensureDir(outDir);
 
       const synthesized = await Promise.all(
-        targets.map(async (segment) => {
-          const file = await synthesizeSegment(segment, this.voice, this.rate, outDir);
+        targets.map(async (segment, position) => {
+          // Cho TTS biết còn bao nhiêu giây trước đoạn kế tiếp để tự tăng tốc
+          // vừa đủ, tránh đọc dở dang rồi bị cắt ở cuối khối.
+          const nextStart = targets[position + 1]?.start ?? chunk.end;
+          const maxDurationSec = Math.max(0.4, Math.min(nextStart, chunk.end) - segment.start);
+          const file = await synthesizeSegment(segment, this.voice, this.rate, outDir, {
+            maxDurationSec,
+          });
           return file ? { segment, file } : null;
         }),
       );
@@ -269,7 +284,8 @@ export async function ensureProcessing(jobId: string, kick = true): Promise<JobP
   const parsed = parseVoiceKey(decoded.voiceKey);
   if (!parsed) return null;
 
-  let processor = processors.get(jobId);
+  const canonicalJobId = encodeJobId(decoded.videoId, decoded.voiceKey);
+  let processor = processors.get(canonicalJobId);
   let voiceJob = processor?.job || (await loadVoiceJob(decoded.videoId, decoded.voiceKey));
 
   if (!voiceJob) {
@@ -303,7 +319,7 @@ export async function ensureProcessing(jobId: string, kick = true): Promise<JobP
     }
     if (dirty) await saveVoiceJob(voiceJob);
     processor = registerProcessor(
-      jobId,
+      canonicalJobId,
       decoded.videoId,
       decoded.voiceKey,
       parsed.voice,
@@ -320,7 +336,9 @@ export async function ensureProcessing(jobId: string, kick = true): Promise<JobP
 }
 
 export function getProcessor(jobId: string): JobProcessor | null {
-  return processors.get(jobId) || null;
+  const decoded = decodeJobId(jobId);
+  if (!decoded) return null;
+  return processors.get(encodeJobId(decoded.videoId, decoded.voiceKey)) || null;
 }
 
 export function notifySourceReady(videoId: string): void {

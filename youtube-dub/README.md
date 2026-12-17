@@ -78,7 +78,7 @@ pnpm typecheck
 | `REQUEST_CONCURRENCY` | `3` | Số request đồng thời tới Gemini / Groq / Edge-TTS |
 | `RETRY_MAX` | `5` | Số lần retry tối đa (backoff luỹ thừa, có tôn trọng `Retry-After`) |
 | `RETRY_BASE_MS` | `1200` | Thời gian chờ cơ sở giữa các lần retry |
-| `CHUNK_SECONDS` | `300` | Độ dài mỗi khối timeline (giây) |
+| `CHUNK_SECONDS` | `120` | Độ dài mỗi khối timeline (giây); khối nhỏ giúp phát được sớm hơn |
 | `STT_CHUNK_SECONDS` | `600` | Độ dài mỗi khối audio gửi Whisper (tối đa 900) |
 | `CACHE_TTL_DAYS` | `7` | Tự xoá cache cũ sau N ngày |
 | `DATA_DIR` | `./data` | Thư mục dữ liệu (cache nằm ở `DATA_DIR/cache`) |
@@ -87,7 +87,8 @@ pnpm typecheck
 | `FFMPEG_PATH` | `ffmpeg` | Đường dẫn `ffmpeg` |
 | `FFPROBE_PATH` | `ffprobe` | Đường dẫn `ffprobe` |
 | `EDGE_TTS_PATH` | `edge-tts` | Đường dẫn CLI `edge-tts` |
-| `EDGE_TTS_TIMEOUT_SECONDS` | `12` | Thời gian tối đa cho 1 đoạn `edge-tts` (giây); quá thời gian sẽ tự chuyển sang Google TTS dự phòng |
+| `EDGE_TTS_TIMEOUT_SECONDS` | `35` | Thời gian tối đa cho 1 đoạn `edge-tts` (giây); Edge-TTS được thử lại tối đa 2 lần trước khi chuyển sang Google TTS dự phòng; tự hủy nếu 15 giây không có audio mới |
+| `EDGE_TTS_CONCURRENCY` | `5` | Số tiến trình `edge-tts` chạy song song (tăng tốc rõ rệt, giảm xuống 3 nếu mạng yếu/Edge hay ngắt) |
 | `TTS_FALLBACK_ENABLED` | `true` | Tự chuyển sang Google TTS miễn phí khi Edge-TTS bị giới hạn/ngắt kết nối |
 | `COOKIES_PATH` | — | Tuỳ chọn: file `cookies.txt` cho video giới hạn đăng nhập |
 | `MAX_UPLOAD_MB` | `8192` | Giới hạn dung lượng file tải lên (MB) |
@@ -124,9 +125,9 @@ Image dùng `node:22-bookworm-slim`, cài sẵn `ffmpeg`, `yt-dlp`, `yt-dlp-ejs`
 
 ### 3. Lồng tiếng theo khối (`server/src/core/processor.ts`, `services/tts.ts`, `services/audio.ts`)
 
-- Mỗi job = `videoId` + `voiceKey` (`female-r100`, `male-r105`, …). Job chia timeline thành khối `CHUNK_SECONDS` (mặc định 300s); nếu có đoạn phụ đề vắt qua mốc khối thì mốc được dời về đầu đoạn (lệch tối đa ~15s) để không cắt mất tiếng.
-- Với từng khối: dịch các đoạn thuộc khối (nếu chưa có) → gọi `edge-tts` cho từng đoạn (cache file `segs/<id>.mp3`, có giới hạn request đồng thời + retry); nếu Edge-TTS bị Microsoft ngắt kết nối/giới hạn thì tự dự phòng bằng **Google TTS miễn phí** (tạm dùng Google TTS vài chục giây rồi thử lại Edge) → `ffmpeg` ghép audio vào đúng mốc thời gian trong khối. Đoạn nào dài hơn khoảng trống tới đoạn kế tiếp sẽ được `atempo` tăng tốc tối đa 1.5x và cắt ở mốc đoạn kế tiếp (không bao giờ chồng tiếng); khối luôn dài đúng bằng thời lượng khối (phần trống là silence) để phát khớp timeline.
-- Bộ xử lý chạy nền tuần tự từng khối, lưu trạng thái vào `job.json`. Khối lỗi dừng chuỗi để tránh lỗi dây chuyền; người dùng có thể bấm **Thử lại** (xoá cache khối đó rồi chạy lại từ khối lỗi).
+- Mỗi job = `videoId` + `voiceKey` (`female-r100`, `male-r105`, …). Job chia timeline thành khối `CHUNK_SECONDS` (mặc định 120s); nếu có đoạn phụ đề vắt qua mốc khối thì mốc được dời về đầu đoạn (lệch tối đa ~15s) để không cắt mất tiếng.
+- Với từng khối: dịch các đoạn thuộc khối (nếu chưa có) → gọi `edge-tts` cho từng đoạn (cache file `segs/<id>-<hash>.mp3`, có giới hạn request đồng thời + retry); nếu Edge-TTS bị Microsoft ngắt kết nối/giới hạn thì tự dự phòng bằng **Google TTS miễn phí** (tạm dùng Google TTS vài chục giây rồi thử lại Edge) → `ffmpeg` ghép audio vào đúng mốc thời gian trong khối. File TTS được cắt khoảng lặng thừa ở đầu/cuối trước khi ghép để tốc độ đọc không bị đẩy nhanh oan; TTS tự tăng tốc vừa đủ (tối đa 2x) để đoạn không bị cắt giữa câu; nếu vẫn quá dài thì được `atempo` tối đa 2x, vuốt nhỏ cuối câu và dừng trước đoạn kế tiếp 35ms (không bao giờ chồng tiếng); khối luôn dài đúng bằng thời lượng khối (phần trống là silence) để phát khớp timeline.
+- Bộ xử lý chạy nền tuần tự từng khối, lưu trạng thái vào `job.json`. Khối lỗi được đánh dấu để người dùng bấm **Thử lại** (xoá cache khối đó rồi chạy lại); các khối sau vẫn tiếp tục, chỉ tạm dừng nếu 2 khối liên tiếp cùng lỗi.
 - Khi người dùng tua tới khối chưa xong, client gọi `/priority` để khối đó được xử lý ngay sau khối đang làm dở.
 - Khi tất cả khối xong: `GET /audio` ghép `chunk-*.mp3` thành MP3 đầy đủ (cache `full.mp3`), `GET /subtitles.srt` xuất SRT tiếng Việt.
 

@@ -7,8 +7,10 @@ Chạy:  python3 server/scripts/test-platforms.py           (chỉ provider riê
 Biến môi trường: DUB_BASE (mặc định http://127.0.0.1:3000).
 """
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -17,7 +19,7 @@ from pathlib import Path
 BASE = (sys.argv[sys.argv.index("--base") + 1] if "--base" in sys.argv else
         __import__("os").environ.get("DUB_BASE", "http://127.0.0.1:3000")).rstrip("/")
 MERGED = "--merged" in sys.argv
-TMP = Path("/data/user/0/ai.antigem/files/usr/tmp/opencode/platform-test")
+TMP = Path(os.environ.get("DUB_TEST_TMP", str(Path(tempfile.gettempdir()) / "youtube-dub-platform-test")))
 results = []
 
 
@@ -107,18 +109,36 @@ def main():
     # Ground-truth: lấy video mới nhất có duration từ trang @tiktok bằng yt-dlp ở máy test,
     # rồi chỉ đưa metadata (title/artist/duration) cho server dò lại như app bong bóng làm.
     truth = None
-    try:
-        out = subprocess.run(
-            ["yt-dlp", "--no-warnings", "--flat-playlist", "--playlist-end", "10",
-             "--dump-single-json", "https://www.tiktok.com/@tiktok"],
-            capture_output=True, text=True, timeout=180)
-        doc = json.loads(out.stdout)
-        for entry in doc.get("entries") or []:
-            if entry.get("id") and entry.get("duration"):
-                truth = entry
+    for attempt in range(2):
+        try:
+            out = subprocess.run(
+                ["yt-dlp", "--no-warnings", "--no-progress", "--flat-playlist", "--playlist-end", "10",
+                 "--js-runtimes", "node", "--dump-single-json", "https://www.tiktok.com/@tiktok"],
+                capture_output=True, text=True, timeout=180)
+            if out.returncode != 0:
+                raise RuntimeError((out.stderr or out.stdout or "").strip()[-160:])
+            doc = json.loads(out.stdout)
+            for entry in (doc or {}).get("entries") or []:
+                if entry.get("id") and entry.get("duration"):
+                    truth = entry
+                    break
+            if truth:
                 break
-    except Exception as ex:  # noqa: BLE001
-        print(f"   (không lấy được ground-truth @tiktok: {ex})")
+        except Exception as ex:  # noqa: BLE001
+            print(f"   (lần {attempt + 1} không lấy được ground-truth @tiktok: {ex})")
+    if not truth:
+        # TikTok thỉnh thoảng chặn trang tác giả khi chạy ngoài server; fallback lấy
+        # metadata trực tiếp của video mẫu để vẫn kiểm tra được nhánh resolve theo tên.
+        status, info = call("POST", "/api/platforms/tiktok/info", {
+            "url": "https://www.tiktok.com/@tiktok/video/7717801318034787615",
+        }, timeout=180)
+        if status == 200 and info.get("id"):
+            truth = {
+                "id": str(info["id"]).replace("tiktok-", ""),
+                "title": info.get("title") or "",
+                "duration": info.get("duration"),
+            }
+            print(f"   (dùng metadata trực tiếp làm ground-truth: {truth['id']})")
     if truth:
         status, data = call("POST", "/api/platforms/tiktok/resolve", {
             "title": truth.get("title") or "", "artist": "tiktok",

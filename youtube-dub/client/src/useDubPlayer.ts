@@ -6,7 +6,7 @@ import { loadYouTubeApi } from './youtube';
 
 export function findChunkIndex(chunks: ChunkState[], time: number): number {
   for (let i = chunks.length - 1; i >= 0; i -= 1) {
-    if (time >= chunks[i].start - 0.05) return i;
+    if (time >= chunks[i].start) return i;
   }
   return 0;
 }

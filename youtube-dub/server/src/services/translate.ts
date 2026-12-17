@@ -362,36 +362,43 @@ async function translateGoogleBatch(batch: Segment[]): Promise<Map<number, strin
   }
   if (current.length) groups.push(current);
 
-  for (const group of groups) {
-    const texts = group.map((segment) => segment.text.replace(/>>\s*/g, ' ').trim());
-    try {
-      const translated = await withRetry(
-        () => apiLimiter(() => callGoogleTranslate(texts)),
-        { max: Math.min(config.retryMax, 3), label: 'Google Translate' },
-      );
-      group.forEach((segment, index) => {
-        const value = cleanText(translated[index] || '');
-        if (value) output.set(segment.id, value);
-      });
-    } catch (groupError) {
-      // Nếu cả nhóm bị ngắt kết nối (câu quá dài/ký tự lạ), thử lại từng câu riêng.
-      console.warn(
-        `[google] dịch nhóm ${group.length} câu lỗi, thử từng câu: ${truncate(
-          errorMessage(groupError),
-          180,
-        )}`,
-      );
-      for (const segment of group) {
-        const sourceText = segment.text.replace(/>>\s*/g, ' ').trim();
+  await Promise.all(
+    groups.map(async (group) => {
+      const texts = group.map((segment) => segment.text.replace(/>>\s*/g, ' ').trim());
+      try {
         const translated = await withRetry(
-          () => apiLimiter(() => callGoogleTranslate([sourceText])),
-          { max: Math.min(config.retryMax, 3), label: `Google Translate đoạn ${segment.id}` },
+          () => apiLimiter(() => callGoogleTranslate(texts)),
+          { max: Math.min(config.retryMax, 3), label: 'Google Translate' },
         );
-        const value = cleanText(translated[0] || '');
-        if (value) output.set(segment.id, value);
+        group.forEach((segment, index) => {
+          const value = cleanText(translated[index] || '');
+          if (value) output.set(segment.id, value);
+        });
+      } catch (groupError) {
+        // Nếu cả nhóm bị ngắt kết nối (câu quá dài/ký tự lạ), thử lại từng câu riêng (song song).
+        console.warn(
+          `[google] dịch nhóm ${group.length} câu lỗi, thử từng câu: ${truncate(
+            errorMessage(groupError),
+            180,
+          )}`,
+        );
+        await Promise.all(
+          group.map(async (segment) => {
+            const sourceText = segment.text.replace(/>>\s*/g, ' ').trim();
+            const translated = await withRetry(
+              () => apiLimiter(() => callGoogleTranslate([sourceText])),
+              {
+                max: Math.min(config.retryMax, 3),
+                label: `Google Translate đoạn ${segment.id}`,
+              },
+            );
+            const value = cleanText(translated[0] || '');
+            if (value) output.set(segment.id, value);
+          }),
+        );
       }
-    }
-  }
+    }),
+  );
   return output;
 }
 

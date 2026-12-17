@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from '../config';
 import { AppError } from '../utils/errors';
 import { run } from '../utils/exec';
+import { createLimiter } from '../utils/retry';
 import { ensureDir, listFiles, moveFile, removeDir, fileSize } from '../utils/fs';
 import { filenameSafe } from '../utils/text';
 
@@ -105,6 +106,54 @@ export async function splitAudio(input: string, outDir: string, seconds: number)
   return files;
 }
 
+/** Tìm đoạn có tiếng nói sau khi bỏ khoảng lặng đầu/cuối (giữ lại 20ms đệm). */
+async function speechBounds(
+  file: string,
+  duration: number,
+): Promise<{ start: number; end: number }> {
+  try {
+    const { stderr } = await run(
+      config.ffmpegPath,
+      [
+        '-hide_banner',
+        '-i',
+        file,
+        '-af',
+        'silencedetect=noise=-45dB:d=0.08',
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeoutMs: 60_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    const intervals: Array<{ start: number; end: number }> = [];
+    const re = /silence_(start|end):\s*([0-9.]+)/g;
+    let match: RegExpExecArray | null;
+    let pendingStart: number | null = null;
+    while ((match = re.exec(stderr))) {
+      const seconds = Number(match[2]);
+      if (match[1] === 'start') {
+        pendingStart = seconds;
+      } else if (pendingStart !== null) {
+        intervals.push({ start: pendingStart, end: seconds });
+        pendingStart = null;
+      }
+    }
+    if (pendingStart !== null) intervals.push({ start: pendingStart, end: duration });
+
+    let start = 0;
+    let end = duration;
+    for (const interval of intervals) {
+      if (interval.start <= 0.03) start = Math.max(start, interval.end - 0.02);
+      if (interval.end >= duration - 0.03) end = Math.min(end, interval.start + 0.02);
+    }
+    if (end - start < 0.2) return { start: 0, end: duration };
+    return { start: Math.max(0, start), end: Math.min(duration, end) };
+  } catch {
+    return { start: 0, end: duration };
+  }
+}
+
 export interface ChunkAudioSegment {
   segment: {
     id: number;
@@ -131,25 +180,41 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
     file: string;
     start: number;
     end: number;
+    fileDuration: number;
+    trimStart: number;
+    trimEnd: number;
     duration: number;
   }> = [];
 
-  for (const item of options.segments) {
-    if (!item.segment.translation || !item.segment.translation.trim()) continue;
-    const size = await fileSize(item.file);
-    if (size < 200) continue;
-    let duration = 0;
-    try {
-      duration = await ffprobeDuration(item.file);
-    } catch {
-      continue;
-    }
-    if (duration <= 0.05) continue;
+  const detectLimiter = createLimiter(3);
+  const detected = await Promise.all(
+    options.segments.map(async (item) => {
+      if (!item.segment.translation || !item.segment.translation.trim()) return null;
+      const size = await fileSize(item.file);
+      if (size < 200) return null;
+      let fileDuration = 0;
+      try {
+        fileDuration = await ffprobeDuration(item.file);
+      } catch {
+        return null;
+      }
+      if (fileDuration <= 0.05) return null;
+      const bounds = await detectLimiter(() => speechBounds(item.file, fileDuration));
+      return { item, fileDuration, bounds };
+    }),
+  );
+
+  for (const entry of detected) {
+    if (!entry) continue;
+    const { item, fileDuration, bounds } = entry;
     usable.push({
       file: item.file,
       start: Math.max(options.chunkStart, item.segment.start),
       end: Math.min(options.chunkEnd, Math.max(item.segment.end, item.segment.start + 0.5)),
-      duration,
+      fileDuration,
+      trimStart: bounds.start,
+      trimEnd: bounds.end,
+      duration: Math.max(0.05, bounds.end - bounds.start),
     });
   }
 
@@ -167,7 +232,7 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
         '-c:a',
         'libmp3lame',
         '-b:a',
-        '64k',
+        '96k',
         '-ar',
         '44100',
         '-ac',
@@ -188,20 +253,44 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
   // làm nhiều giọng chồng lên nhau ở đầu khối; concat tuần tự tránh lỗi đó.)
   const pieces: Array<
     | { kind: 'silence'; duration: number }
-    | { kind: 'speech'; fileIndex: number; tempo: number; duration: number }
+    | {
+        kind: 'speech';
+        fileIndex: number;
+        fileDuration: number;
+        trimStart: number;
+        trimEnd: number;
+        tempo: number;
+        duration: number;
+        truncated: boolean;
+      }
   > = [];
   let cursor = 0;
+  // Chừa một khe rất nhỏ trước đoạn kế tiếp để không nối hai file MP3 sát nhau gây tiếng "bụp".
+  const articulationGapSeconds = 0.035;
   usable.forEach((item, index) => {
     const delaySeconds = Math.max(0, item.start - options.chunkStart);
     const nextStart =
       index + 1 < usable.length ? usable[index + 1].start - options.chunkStart : length;
-    const slotEnd = Math.min(length, Math.max(delaySeconds + 0.2, nextStart));
+    const slotEnd = Math.min(
+      length,
+      Math.max(delaySeconds + 0.2, nextStart - articulationGapSeconds),
+    );
     const available = Math.max(0.2, slotEnd - delaySeconds);
-    const tempo = Math.min(1.5, Math.max(1, item.duration / available));
+    const tempo = Math.min(2, Math.max(1, item.duration / available));
     const speechDuration = Math.min(item.duration / tempo, available);
+    const truncated = item.duration / tempo > available + 0.015;
     const gap = delaySeconds - cursor;
     if (gap > 0.001) pieces.push({ kind: 'silence', duration: gap });
-    pieces.push({ kind: 'speech', fileIndex: index, tempo, duration: speechDuration });
+    pieces.push({
+      kind: 'speech',
+      fileIndex: index,
+      fileDuration: item.fileDuration,
+      trimStart: item.trimStart,
+      trimEnd: item.trimEnd,
+      tempo,
+      duration: speechDuration,
+      truncated,
+    });
     cursor = delaySeconds + speechDuration;
   });
 
@@ -235,8 +324,23 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
       silenceIndex += 1;
     } else {
       const parts: string[] = [];
+      // Bỏ khoảng lặng đầu/cuối của file TTS để atempo chỉ tác động lên phần giọng đọc,
+      // không làm giọng nhanh bất thường chỉ vì file có đuôi im lặng dài.
+      if (piece.trimStart > 0.001 || piece.trimEnd < piece.fileDuration - 0.001) {
+        parts.push(
+          `atrim=start=${piece.trimStart.toFixed(3)}:end=${piece.trimEnd.toFixed(3)}`,
+        );
+        parts.push('asetpts=PTS-STARTPTS');
+      }
       if (piece.tempo > 1.001) parts.push(`atempo=${piece.tempo.toFixed(4)}`);
       parts.push(`atrim=0:${piece.duration.toFixed(3)}`);
+      parts.push('asetpts=PTS-STARTPTS');
+      // Nếu vẫn còn dài hơn khung (hiếm khi phải đọc > 2x), vuốt nhỏ cuối câu
+      // thay vì cắt ngang đột ngột.
+      if (piece.truncated) {
+        const fade = Math.min(0.06, Math.max(0.02, piece.duration * 0.3));
+        parts.push(`afade=t=out:st=${Math.max(0, piece.duration - fade).toFixed(3)}:d=${fade.toFixed(3)}`);
+      }
       parts.push('aresample=44100');
       parts.push('aformat=sample_fmts=fltp:channel_layouts=mono');
       filters.push(`[${piece.fileIndex + 1}:a]${parts.join(',')}[${label}]`);
@@ -255,7 +359,7 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
     '-c:a',
     'libmp3lame',
     '-b:a',
-    '64k',
+    '96k',
     '-ar',
     '44100',
     '-ac',
@@ -300,7 +404,7 @@ export async function concatMp3(files: string[], output: string): Promise<void> 
         '-c:a',
         'libmp3lame',
         '-b:a',
-        '64k',
+        '96k',
         '-ar',
         '44100',
         '-ac',

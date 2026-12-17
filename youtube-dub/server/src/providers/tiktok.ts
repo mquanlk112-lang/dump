@@ -1,5 +1,5 @@
 import { config } from '../config';
-import { AppError } from '../utils/errors';
+import { AppError, errorMessage } from '../utils/errors';
 import { run } from '../utils/exec';
 import { withRetry } from '../utils/retry';
 import { fetchInfoRaw, sanitizeIdPart, type YtdlpInfo } from '../services/ytdlp';
@@ -26,6 +26,17 @@ interface TikTokEntry {
 }
 
 const DIGITS_RE = /^\d{10,}$/;
+
+/** Lấy ID số từ chuỗi mediaId/mediaUri hơi lộn xộn (vd. tiktok-737..., .../123...html). */
+function looseTikTokId(value: string): string | null {
+  const text = (value || '').trim();
+  if (!text) return null;
+  if (DIGITS_RE.test(text)) return text;
+  const direct = tiktokIdFromUrl(text);
+  if (direct) return direct;
+  const embedded = text.match(/(?:^|\D)(\d{15,})(?:\D|$)/);
+  return embedded ? embedded[1] : null;
+}
 
 export function tiktokIdFromUrl(raw: string): string | null {
   const text = (raw || '').trim();
@@ -59,8 +70,13 @@ function isTikTokHost(url: string): boolean {
 
 function isShortLink(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host === 'vm.tiktok.com' || host === 'vt.tiktok.com';
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'vm.tiktok.com' ||
+      host === 'vt.tiktok.com' ||
+      (isTikTokHost(url) && /^\/t\//i.test(parsed.pathname))
+    );
   } catch {
     return false;
   }
@@ -154,8 +170,8 @@ export const tiktokProvider: PlatformProvider = {
   },
 
   async resolve(input: ResolveInput): Promise<ResolvedVideo> {
-    // 1) URI app công khai: có ID thì dựng link chuẩn, link rút gọn thì giữ nguyên.
-    const uriId = tiktokIdFromUrl(input.mediaUri || '');
+    // 1) URI app công khai: có ID thì dựng link chuẩn, link rút gọn thì nhờ yt-dlp mở ra.
+    const uriId = looseTikTokId(input.mediaUri || '');
     if (uriId) {
       return {
         videoId: `tiktok-${uriId}`,
@@ -168,6 +184,28 @@ export const tiktokProvider: PlatformProvider = {
       };
     }
     if (input.mediaUri && isTikTokHost(input.mediaUri) && isShortLink(input.mediaUri)) {
+      // Link vm/vt hoặc /t/ không chứa ID; mở bằng yt-dlp để lấy ID thật, nếu có.
+      try {
+        const info = await fetchInfoRaw(input.mediaUri.trim());
+        const id =
+          looseTikTokId(info.id || '') ||
+          tiktokIdFromUrl(info.webpage_url || '');
+        if (id) {
+          return {
+            videoId: `tiktok-${id}`,
+            url: canonicalTikTokUrl(id),
+            title: input.title || info.title || 'Video TikTok',
+            channel: input.artist || info.uploader || '',
+            duration: Number(input.duration) || Number(info.duration) || 0,
+            score: 1,
+            platform: 'tiktok',
+          };
+        }
+      } catch (error) {
+        console.log(
+          `[resolve/tiktok] không mở được link rút gọn: ${String(errorMessage(error)).slice(0, 120)}`,
+        );
+      }
       return {
         videoId: '',
         url: input.mediaUri,
@@ -179,9 +217,9 @@ export const tiktokProvider: PlatformProvider = {
       };
     }
 
-    // 2) Media ID dạng số do app công khai.
-    const mediaId = (input.mediaId || '').trim();
-    if (DIGITS_RE.test(mediaId)) {
+    // 2) Media ID dạng số (hoặc có tiền tố tiktok-) do app công khai.
+    const mediaId = looseTikTokId(input.mediaId || '');
+    if (mediaId) {
       return {
         videoId: `tiktok-${mediaId}`,
         url: canonicalTikTokUrl(mediaId),

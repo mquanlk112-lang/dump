@@ -13,6 +13,7 @@ import {
   encodeJobId,
   isSafeVideoId,
   jobFile,
+  normalizeVoiceKey,
   sourceFile,
   voiceKeyFor,
 } from '../paths';
@@ -56,7 +57,7 @@ export function buildChunks(
 }
 
 export function parseVoiceKey(voiceKey: string): { voice: VoiceName; rate: number } | null {
-  const match = /^([a-z][a-z-]*)-r(\d{2,4})$/.exec(voiceKey);
+  const match = /^([a-z][a-z-]*)-r(\d{2,4})(?:-v\d+)?$/.exec(voiceKey);
   if (!match) return null;
   if (!isVoiceName(match[1])) return null;
   const voice = match[1] as VoiceName;
@@ -161,7 +162,9 @@ export function jobIdFor(videoId: string, voice: VoiceName, rate: number): strin
 export async function loadBundle(jobId: string): Promise<JobBundle | null> {
   const decoded = decodeJobId(jobId);
   if (!decoded) return null;
-  const { videoId, voiceKey } = decoded;
+  const { videoId } = decoded;
+  const voiceKey = normalizeVoiceKey(decoded.voiceKey);
+  if (!voiceKey) return null;
   const parsed = parseVoiceKey(voiceKey);
   if (!parsed) return null;
 
@@ -174,7 +177,7 @@ export async function loadBundle(jobId: string): Promise<JobBundle | null> {
   if (!source && !analysis && !voiceJob) return null;
 
   return {
-    jobId,
+    jobId: encodeJobId(videoId, voiceKey),
     videoId,
     voiceKey,
     voice: parsed.voice,

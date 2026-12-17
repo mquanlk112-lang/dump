@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
  *   riêng, STREAM_ACCESSIBILITY bị alias về STREAM_MUSIC; cách mute STREAM_MUSIC cũ vì vậy làm
  *   câm luôn cả giọng đọc.
  * - Nhả audio focus khi YouTube dừng hoặc hết đoạn để âm gốc trở lại bình thường.
- * - Mỗi 40ms ước lượng vị trí video, tính độ lệch so với audio và seek lại nếu lệch > 120ms.
+ * - Mỗi 40ms ước lượng vị trí video, tính độ lệch so với audio và seek lại nếu lệch > 180ms.
  */
 final class DubAudioEngine {
     static final class Playback {
@@ -47,8 +47,8 @@ final class DubAudioEngine {
     }
 
     private static final long TICK_MS = 40;
-    private static final long IDLE_TICK_MS = 150;
-    private static final double DRIFT_LIMIT_SEC = 0.07;
+    private static final long IDLE_TICK_MS = 180;
+    private static final double DRIFT_LIMIT_SEC = 0.18;
 
     private final Context context;
     private final AudioManager audioManager;
@@ -162,9 +162,9 @@ final class DubAudioEngine {
         return currentChunkIndex;
     }
 
-    // Thư mục cache "dub2": các file khối do server ghép bằng thuật toán cũ (lỗi chồng tiếng)
-    // nằm ở "dub" sẽ bị bỏ qua, app tự tải lại các khối đã ghép đúng.
-    static final String CACHE_DIR_NAME = "dub2";
+    // Thư mục cache "dub3": audio server đã đổi cách ghép (v5) và app đổi cách đồng bộ;
+    // bỏ hoàn toàn khối cũ trong "dub2" để không phát lại file lệch/cắt tiếng.
+    static final String CACHE_DIR_NAME = "dub3";
 
     File chunkFile(String jobId, int index) {
         File dir = new File(new File(context.getCacheDir(), CACHE_DIR_NAME), safeName(jobId));
@@ -202,7 +202,7 @@ final class DubAudioEngine {
 
     private static int findChunk(java.util.List<DubApi.Chunk> chunks, double pos) {
         for (int i = chunks.size() - 1; i >= 0; i--) {
-            if (pos >= chunks.get(i).start - 0.05) return i;
+            if (pos >= chunks.get(i).start) return i;
         }
         return 0;
     }
@@ -331,7 +331,7 @@ final class DubAudioEngine {
 
         double cur = safePositionSec();
         double drift = cur - target;
-        boolean needSeek = pendingSeek || (Math.abs(drift) > DRIFT_LIMIT_SEC && now - lastSeekAt > 180);
+        boolean needSeek = pendingSeek || (Math.abs(drift) > DRIFT_LIMIT_SEC && now - lastSeekAt > 220);
         if (needSeek) {
             seekPlayer(target);
             pendingSeek = false;
@@ -461,7 +461,7 @@ final class DubAudioEngine {
         long ms = Math.max(0, Math.round(targetSec * 1000));
         try {
             if (Build.VERSION.SDK_INT >= 26) {
-                player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
+                player.seekTo(ms, MediaPlayer.SEEK_CLOSEST_SYNC);
             } else {
                 player.seekTo((int) Math.min(ms, Integer.MAX_VALUE));
             }

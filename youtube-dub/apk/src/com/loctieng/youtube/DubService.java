@@ -210,6 +210,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     private long sampleFirstSeenMono = 0;
     private int sampleState = -1;
     private float sampleSpeed = -1f;
+    private long sampleUpdateTime = 0;
 
     // Metadata hiện tại / video đang hoạt động
     private String metaTitle = "";
@@ -577,6 +578,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
         sampleFirstSeenMono = 0;
         sampleState = -1;
         sampleSpeed = -1f;
+        sampleUpdateTime = 0;
         MediaController c = ytController;
         MediaController.Callback cb = ytCallback;
         ytController = null;
@@ -609,15 +611,29 @@ public class DubService extends Service implements OverlayBubble.Listener {
         long pos = st != null ? Math.max(0, st.getPosition()) : 0;
         float speed = st != null ? st.getPlaybackSpeed() : 1.0f;
         if (speed <= 0.05f) speed = 1.0f;
-        // Ngoại suy vị trí theo mốc thời gian ta quan sát, không phụ thuộc
-        // getLastPositionUpdateTime() (một số bản YouTube/ROM đặt mốc này không nhất quán
-        // khiến vị trí bị đóng băng và audio bị tua đi tua lại một chỗ).
-        if (pos != samplePosMs || state != sampleState
-                || Math.abs(speed - sampleSpeed) > 0.01f || sampleFirstSeenMono <= 0) {
+        long updateTime = st != null ? st.getLastPositionUpdateTime() : 0;
+        // Mốc cập nhật của MediaSession là thời điểm vị trí pos thực sự đúng. Dùng mốc này
+        // khi nó còn mới để audio không bị trễ 100-300ms so với video. Nếu mốc cũ/không
+        // nhất quán (một số ROM đóng băng timestamp dù pos vẫn chạy) thì tự ghi nhận mốc
+        // theo lúc quan sát, đồng thời giữ nguyên mốc cũ khi pos không đổi để ngoại suy liền mạch.
+        boolean changed = pos != samplePosMs || state != sampleState
+                || Math.abs(speed - sampleSpeed) > 0.01f || sampleFirstSeenMono <= 0;
+        if (changed) {
+            long anchor = now;
+            boolean fresh = updateTime > 0 && updateTime <= now + 80
+                    && now - updateTime <= 2500;
+            boolean independentlyMoved = pos != samplePosMs;
+            boolean timestampChanged = updateTime != sampleUpdateTime;
+            if (fresh && (!independentlyMoved || timestampChanged)) {
+                anchor = updateTime;
+            } else if (fresh && sampleFirstSeenMono <= 0) {
+                anchor = updateTime;
+            }
             samplePosMs = pos;
-            sampleFirstSeenMono = now;
+            sampleFirstSeenMono = anchor;
             sampleState = state;
             sampleSpeed = speed;
+            sampleUpdateTime = updateTime;
         }
         DubAudioEngine.Playback pb = new DubAudioEngine.Playback(
                 state, pos, sampleFirstSeenMono, speed, now, metaDurationSec);

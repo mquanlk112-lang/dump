@@ -69,7 +69,7 @@ export const config = {
   retryMax: Math.max(0, Math.floor(numberEnv('RETRY_MAX', 5))),
   retryBaseMs: Math.max(200, Math.floor(numberEnv('RETRY_BASE_MS', 1200))),
 
-  chunkSeconds: Math.max(60, Math.floor(numberEnv('CHUNK_SECONDS', 300))),
+  chunkSeconds: Math.max(60, Math.floor(numberEnv('CHUNK_SECONDS', 120))),
   sttChunkSeconds: Math.max(60, Math.min(900, Math.floor(numberEnv('STT_CHUNK_SECONDS', 600)))),
 
   cacheTtlDays: Math.max(1, numberEnv('CACHE_TTL_DAYS', 7)),
@@ -79,7 +79,8 @@ export const config = {
   ffmpegPath: (process.env.FFMPEG_PATH || 'ffmpeg').trim(),
   ffprobePath: (process.env.FFPROBE_PATH || 'ffprobe').trim(),
   edgeTtsPath: (process.env.EDGE_TTS_PATH || 'edge-tts').trim(),
-  edgeTtsTimeoutMs: Math.max(8, numberEnv('EDGE_TTS_TIMEOUT_SECONDS', 12)) * 1000,
+  edgeTtsTimeoutMs: Math.max(8, numberEnv('EDGE_TTS_TIMEOUT_SECONDS', 35)) * 1000,
+  edgeTtsConcurrency: Math.max(1, Math.min(12, Math.floor(numberEnv('EDGE_TTS_CONCURRENCY', 5)))),
   ttsFallbackEnabled: boolEnv('TTS_FALLBACK_ENABLED', true),
   maxUploadMb: Math.max(1, numberEnv('MAX_UPLOAD_MB', 8192)),
   trustProxy: boolEnv('TRUST_PROXY', false),
