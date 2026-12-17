@@ -1,6 +1,6 @@
 # APK Android — Bong bóng lồng tiếng YouTube
 
-`youtube-dub.apk` (bản 2.1.2) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
+`youtube-dub.apk` (bản 2.1.3) là ứng dụng Android gốc (không phải WebView) hiển thị **bong bóng nổi** khi bố đang xem YouTube. Bong bóng tự nhận video đang phát, nhờ server `youtube-dub` phát hiện ngôn ngữ → dịch tiếng Việt → đọc bằng giọng AI (HoaiMy / NamMinh), rồi phát audio tiếng Việt khớp theo timeline video và tự hạ âm lượng gốc (duck) khi đang đọc. Chạy được với server **không có API key** (Google Translate miễn phí + Whisper cục bộ).
 
 APK mặc định dùng server chạy ngay trên điện thoại `http://127.0.0.1:3000`; có thể đổi bất cứ lúc nào bằng nút **Đổi máy chủ**. Nếu đang lưu link tunnel công khai (localhost.run, trycloudflare, ngrok…) đã hết hạn nhưng server cục bộ vẫn sống, app tự chuyển về `127.0.0.1:3000` và làm lại tác vụ hiện tại.
 

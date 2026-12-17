@@ -162,8 +162,12 @@ final class DubAudioEngine {
         return currentChunkIndex;
     }
 
+    // Thư mục cache "dub2": các file khối do server ghép bằng thuật toán cũ (lỗi chồng tiếng)
+    // nằm ở "dub" sẽ bị bỏ qua, app tự tải lại các khối đã ghép đúng.
+    static final String CACHE_DIR_NAME = "dub2";
+
     File chunkFile(String jobId, int index) {
-        File dir = new File(new File(context.getCacheDir(), "dub"), safeName(jobId));
+        File dir = new File(new File(context.getCacheDir(), CACHE_DIR_NAME), safeName(jobId));
         return new File(dir, "chunk_" + index + ".mp3");
     }
 

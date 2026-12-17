@@ -1365,7 +1365,7 @@ public class DubService extends Service implements OverlayBubble.Listener {
     }
 
     private void cleanupCacheAsync(final String keepJobId) {
-        final File root = new File(getCacheDir(), "dub");
+        final File root = new File(getCacheDir(), DubAudioEngine.CACHE_DIR_NAME);
         final String keepName = DubAudioEngine.safeName(keepJobId);
         downloads.execute(new Runnable() {
             @Override

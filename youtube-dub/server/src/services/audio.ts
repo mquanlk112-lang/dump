@@ -180,26 +180,17 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
     return;
   }
 
-  const args: string[] = [
-    '-y',
-    '-f',
-    'lavfi',
-    '-t',
-    length.toFixed(3),
-    '-i',
-    'anullsrc=r=44100:cl=mono',
-  ];
-  for (const item of usable) {
-    args.push('-i', item.file);
-  }
-
-  const filters: string[] = [
-    `[0:a]atrim=0:${length.toFixed(3)},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,asetpts=PTS-STARTPTS[base]`,
-  ];
-  const mixInputs: string[] = ['[base]'];
-
   usable.sort((a, b) => a.start - b.start);
 
+  // Xếp các đoạn giọng đọc thành một luồng tuần tự duy nhất: mỗi đoạn đặt đúng vị trí bắt đầu
+  // bằng khoảng lặng đệm nối tiếp đoạn trước, không dùng amix theo timestamp.
+  // (Đặt adelay sau atempo khiến một số bản ffmpeg mất tác dụng hẹn giờ khi amix theo PTS,
+  // làm nhiều giọng chồng lên nhau ở đầu khối; concat tuần tự tránh lỗi đó.)
+  const pieces: Array<
+    | { kind: 'silence'; duration: number }
+    | { kind: 'speech'; fileIndex: number; tempo: number; duration: number }
+  > = [];
+  let cursor = 0;
   usable.forEach((item, index) => {
     const delaySeconds = Math.max(0, item.start - options.chunkStart);
     const nextStart =
@@ -207,22 +198,53 @@ export async function assembleChunkAudio(options: AssembleChunkOptions): Promise
     const slotEnd = Math.min(length, Math.max(delaySeconds + 0.2, nextStart));
     const available = Math.max(0.2, slotEnd - delaySeconds);
     const tempo = Math.min(1.5, Math.max(1, item.duration / available));
-    const delayMs = Math.round(delaySeconds * 1000);
-
-    const parts: string[] = [];
-    if (tempo > 1.001) parts.push(`atempo=${tempo.toFixed(4)}`);
-    parts.push('aresample=44100');
-    parts.push('aformat=sample_fmts=fltp:channel_layouts=mono');
-    if (delayMs > 0) parts.push(`adelay=${delayMs}:all=1`);
-    parts.push(`atrim=0:${slotEnd.toFixed(3)}`);
-    parts.push('volume=1');
-
-    filters.push(`[${index + 1}:a]${parts.join(',')}[s${index}]`);
-    mixInputs.push(`[s${index}]`);
+    const speechDuration = Math.min(item.duration / tempo, available);
+    const gap = delaySeconds - cursor;
+    if (gap > 0.001) pieces.push({ kind: 'silence', duration: gap });
+    pieces.push({ kind: 'speech', fileIndex: index, tempo, duration: speechDuration });
+    cursor = delaySeconds + speechDuration;
   });
 
+  const args: string[] = [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=44100:cl=mono',
+  ];
+  for (const item of usable) {
+    args.push('-i', item.file);
+  }
+
+  const filters: string[] = [];
+  const silenceCount = pieces.filter((piece) => piece.kind === 'silence').length;
+  if (silenceCount > 1) {
+    const labels = Array.from({ length: silenceCount }, (_, i) => `[sil${i}]`).join('');
+    filters.push(`[0:a]asplit=${silenceCount}${labels}`);
+  }
+  const pieceLabels: string[] = [];
+  let silenceIndex = 0;
+  pieces.forEach((piece, pieceIndex) => {
+    const label = `p${pieceIndex}`;
+    pieceLabels.push(`[${label}]`);
+    if (piece.kind === 'silence') {
+      const source = silenceCount === 1 ? '[0:a]' : `[sil${silenceIndex}]`;
+      filters.push(
+        `${source}atrim=0:${piece.duration.toFixed(3)},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[${label}]`,
+      );
+      silenceIndex += 1;
+    } else {
+      const parts: string[] = [];
+      if (piece.tempo > 1.001) parts.push(`atempo=${piece.tempo.toFixed(4)}`);
+      parts.push(`atrim=0:${piece.duration.toFixed(3)}`);
+      parts.push('aresample=44100');
+      parts.push('aformat=sample_fmts=fltp:channel_layouts=mono');
+      filters.push(`[${piece.fileIndex + 1}:a]${parts.join(',')}[${label}]`);
+    }
+  });
   filters.push(
-    `${mixInputs.join('')}amix=inputs=${usable.length + 1}:normalize=0:duration=first[out]`,
+    `${pieceLabels.join('')}concat=n=${pieces.length}:v=0:a=1[cat]`,
+    `[cat]apad,atrim=0:${length.toFixed(3)}[out]`,
   );
 
   args.push(
